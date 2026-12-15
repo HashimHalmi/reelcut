@@ -1,0 +1,131 @@
+"""Fast checks that need no video and no Whisper model.
+
+Run:  python -m pytest tests      (or)      python tests/test_engine.py
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import types
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from reelcut import transcribe as tr  # noqa: E402
+from reelcut.captions import group_words, write_ass  # noqa: E402
+from reelcut.picker import TERMINAL, pick_clips, split_sentences  # noqa: E402
+from reelcut.reframe import CropPlan  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from make_test_video import EN, RU, make_transcript  # noqa: E402
+
+
+def test_clips_keep_whole_sentences():
+    for sentences, lang in ((EN, "en"), (RU, "ru")):
+        t = make_transcript(sentences, lang)
+        words = t["words"]
+        starts = {id(s.words[0]) for s in split_sentences(words)}
+        clips = pick_clips(t, count=3, min_len=20, max_len=45)
+        assert clips, lang
+        for c in clips:
+            assert id(c.words[0]) in starts, "clip must start on a sentence start"
+            assert TERMINAL.search(c.words[-1]["word"]), "clip must end on a full stop"
+            assert 20 <= c.duration <= 45
+        for a, b in zip(clips, clips[1:]):
+            assert a.end < b.start, "clips must not overlap"
+
+
+def test_filler_opening_is_not_picked():
+    clips = pick_clips(make_transcript(EN, "en"), count=5, min_len=20, max_len=45)
+    assert all(not c.text.lower().startswith("um") for c in clips)
+    clips = pick_clips(make_transcript(RU, "ru"), count=5, min_len=20, max_len=45)
+    assert all(not c.text.lower().startswith("ну") for c in clips)
+
+
+def test_caption_events_never_overlap():
+    words = make_transcript(EN, "en")["words"][:60]
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "c.ass")
+        write_ass(words, path, clip_len=60)
+        events = []
+        for line in open(path, encoding="utf-8"):
+            if line.startswith("Dialogue:"):
+                parts = line.split(",", 9)
+                events.append((parts[1], parts[2]))
+    assert len(events) == len(words)
+
+    def secs(s):
+        h, m, rest = s.split(":")
+        return int(h) * 3600 + int(m) * 60 + float(rest)
+
+    for (s1, e1), (s2, _) in zip(events, events[1:]):
+        assert secs(s1) < secs(e1) <= secs(s2) + 1e-6
+
+
+def test_caption_lines_are_short():
+    for g in group_words(make_transcript(RU, "ru")["words"]):
+        assert len(g) <= 3
+
+
+def test_crop_expression_switches_at_cuts():
+    plan = CropPlan(608, 1080, [(0.0, 100), (12.5, 900), (30.0, 400)])
+    assert plan.x_expression() == "if(lt(t,12.500),100,if(lt(t,30.000),900,400))"
+    assert CropPlan(608, 1080, [(0.0, 7)]).x_expression() == "7"
+
+
+def test_transcribe_with_stand_in_model():
+    """Exercises our faster-whisper calls with a fake model of the same shape."""
+    Word = types.SimpleNamespace
+    calls = {}
+
+    class FakeModel:
+        def __init__(self, size, device="auto", compute_type="default"):
+            calls["size"] = size
+
+        def detect_language(self, audio, vad_filter=False, language_detection_segments=1):
+            # Kazakh scores highest, but only English or Russian may be chosen.
+            return "kk", 0.5, [("kk", 0.5), ("ru", 0.3), ("en", 0.1)]
+
+        def transcribe(self, audio, language=None, **kw):
+            calls["language"] = language
+            calls["word_timestamps"] = kw.get("word_timestamps")
+            seg = types.SimpleNamespace(end=2.0, words=[
+                Word(word=" Привет,", start=0.1, end=0.5),
+                Word(word=" мир.", start=0.6, end=0.9),
+                Word(word=" ", start=0.9, end=0.95),
+            ])
+            return iter([seg]), None
+
+    fake = types.ModuleType("faster_whisper")
+    fake.WhisperModel = FakeModel
+    fake.decode_audio = lambda path, sampling_rate=16000: [0.0] * 32000
+    saved = sys.modules.get("faster_whisper")
+    saved_extract = tr.extract_audio
+    sys.modules["faster_whisper"] = fake
+    tr.extract_audio = lambda video, wav: None
+    try:
+        out = tr.transcribe("any.mp4", language="auto", model_size="tiny", progress=False)
+    finally:
+        tr.extract_audio = saved_extract
+        if saved is not None:
+            sys.modules["faster_whisper"] = saved
+        else:
+            del sys.modules["faster_whisper"]
+    assert out["language"] == "ru" and calls["language"] == "ru"
+    assert calls["word_timestamps"] is True
+    assert [w["word"] for w in out["words"]] == ["Привет,", "мир."]
+    assert out["duration"] == 2.0
+
+
+if __name__ == "__main__":
+    failed = 0
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print(f"ok   {name}")
+            except Exception as e:  # noqa: BLE001
+                failed += 1
+                print(f"FAIL {name}: {e!r}")
+    sys.exit(1 if failed else 0)

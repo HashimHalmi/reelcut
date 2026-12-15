@@ -1,0 +1,105 @@
+# reelcut
+
+Turn a long talking video (podcast, interview, lesson) in **English or Russian** into short **vertical 9:16 reels** with word-by-word captions.
+
+This is stage 1: the engine, run from the command line. Everything runs on your own computer with free, open-source tools. No accounts, no API keys, no cost.
+
+```
+long video  ->  transcript with word timings  ->  pick clips that keep a whole thought
+            ->  cut  ->  follow the face into 9:16  ->  burn in captions  ->  even out loudness
+```
+
+## Setup
+
+You need **Python 3.10 or newer** and **FFmpeg**.
+
+1. Install FFmpeg:
+   - macOS: `brew install ffmpeg`
+   - Windows: `winget install Gyan.FFmpeg`, then open a new terminal
+   - Ubuntu or Debian: `sudo apt install ffmpeg`
+
+   Check it works: `ffmpeg -version`
+
+2. Get the code and install the Python packages:
+
+```bash
+git clone https://github.com/HashimHalmi/reelcut.git
+cd reelcut
+python -m venv .venv
+# macOS / Linux:
+source .venv/bin/activate
+# Windows (PowerShell):
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+The first run downloads the Whisper speech model (about 500 MB for `small`) from Hugging Face and keeps it for later runs.
+
+## Make reels
+
+```bash
+python -m reelcut my_podcast.mp4
+```
+
+You get, in `out/`:
+
+| File | What it is |
+|---|---|
+| `reel_01.mp4`, `reel_02.mp4`, ... | 1080x1920 reels with captions, ready to post |
+| `reel_01.srt`, ... | the same captions as plain subtitles, if you'd rather add them in an editor |
+| `clips.json` | where each reel came from, its score and **why** it was picked |
+| `transcript.json` | the full transcript; kept so the next run skips transcription |
+
+Useful options:
+
+```bash
+python -m reelcut talk.mp4 -n 5                 # five reels instead of three
+python -m reelcut talk.mp4 --min 30 --max 90    # reel length range in seconds
+python -m reelcut talk.mp4 --language ru        # skip language detection
+python -m reelcut talk.mp4 --model medium       # more accurate, slower (tiny/base/small/medium/large-v3)
+python -m reelcut talk.mp4 --plan-only          # show the picks, render nothing
+python -m reelcut talk.mp4 --upper --words 2    # CAPITAL captions, two words at a time
+python -m reelcut talk.mp4 --font "Montserrat"  # any font installed on your computer
+python -m reelcut --help                        # everything else
+```
+
+To try different picks or caption styles, run again with the same `-o` folder: the saved `transcript.json` is reused, so only the fast steps run again. Delete it to transcribe from scratch.
+
+## How it decides
+
+**Clips keep a whole thought.** Every reel starts at the start of a sentence and ends on a finished sentence, so nobody is cut off mid-word or mid-point.
+
+**Scoring rules** (English and Russian), each shown in `clips.json` as a reason:
+
+- Points for opening with a question or a strong word ("mistake", "never", "главное", "почему"), starting after a pause, ending before a pause, and mentioning a number.
+- Points off for opening with a word that leans on the sentence before ("and", "but", "this", "и", "но", "это"), for long silences, for many filler words, and for being far from the target length.
+- A reel never opens on "um" or "ну".
+- Clips scoring below 0 are skipped: you get fewer, better reels rather than a weak one to fill the count. Use `--min-score -5` to allow weaker ones.
+
+**Framing.** The engine finds camera cuts, finds the face in each shot, and holds one steady 9:16 crop per shot centred on the face it saw most. The crop switches exactly on the camera cuts, so it never jitters. A video that's already vertical is left as it is.
+
+**Sound.** Every reel is normalised to -14 LUFS, a common loudness target for short-video apps.
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest tests          # fast checks, no video needed
+python tests/smoke_test.py      # builds a test video and renders reels end to end
+```
+
+The smoke test uses a synthetic video (NASA's public-domain astronaut portrait, which ships with scikit-image) with a camera cut, and hand-timed English and Russian transcripts. It checks the size, length, sound level and captions of every reel, including 720p, already-vertical and silent inputs.
+
+## Known limits
+
+- **Not yet tested on real speech.** Transcription uses faster-whisper as documented, and its code is tested against a stand-in model, but the real Whisper model has not yet been run on a real recording. The first real run is the real test.
+- **Picks use simple rules, not AI judgement.** They reliably keep whole sentences, but they can't tell a funny story from a dull one. An AI picker (Gemini, free tier) is the next step.
+- **Two people in one wide shot:** the crop holds on the face seen most often in that shot. It doesn't yet switch to whoever is talking.
+- **Speed:** transcription is the slow step on a laptop without a graphics card. `--model base` is faster and less accurate.
+
+## Roadmap
+
+1. **Stage 1 (this):** the engine.
+2. **Stage 1b:** AI clip picker with a title and hook per clip; filler-word removal.
+3. **Stage 2:** web app: upload, progress, review screen to trim clips on the transcript, download.
+4. **Stage 3:** accounts, credits, payments.

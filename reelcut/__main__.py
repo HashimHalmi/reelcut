@@ -1,0 +1,138 @@
+"""Command line: python -m reelcut VIDEO [options]"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+
+from . import __version__
+from .captions import shift_words, write_ass, write_srt
+from .media import probe, require_ffmpeg
+from .picker import padded_bounds, pick_clips
+from .reframe import plan_crop
+from .render import render_clip
+from .transcribe import load_transcript, save_transcript, transcribe
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="reelcut",
+        description="Turn a long talking video (English or Russian) into short captioned 9:16 reels.",
+    )
+    p.add_argument("video", help="input video file (mp4, mov, mkv, webm ...)")
+    p.add_argument("-o", "--out", default="out", help="output folder (default: out)")
+    p.add_argument("-n", "--clips", type=int, default=3, help="how many reels to make (default: 3)")
+    p.add_argument("--min", dest="min_len", type=float, default=20, help="shortest reel in seconds (default: 20)")
+    p.add_argument("--max", dest="max_len", type=float, default=60, help="longest reel in seconds (default: 60)")
+    p.add_argument("--min-score", type=float, default=0.0,
+                   help="skip clips scoring below this (default: 0; lower it to get more clips)")
+    p.add_argument("--language", default="auto", choices=["auto", "en", "ru"],
+                   help="spoken language; auto picks English or Russian (default: auto)")
+    p.add_argument("--model", default="small",
+                   help="Whisper model: tiny, base, small, medium, large-v3 (default: small)")
+    p.add_argument("--device", default="auto", help="cpu, cuda or auto (default: auto)")
+    p.add_argument("--transcript", help="use this transcript JSON instead of transcribing")
+    p.add_argument("--font", default="Arial", help="caption font name (default: Arial)")
+    p.add_argument("--font-size", type=int, default=96, help="caption size on a 1080x1920 frame (default: 96)")
+    p.add_argument("--words", type=int, default=3, help="words per caption line (default: 3)")
+    p.add_argument("--upper", action="store_true", help="captions in capital letters")
+    p.add_argument("--no-captions", action="store_true", help="don't burn captions in")
+    p.add_argument("--plan-only", action="store_true", help="pick clips and print them, render nothing")
+    p.add_argument("--version", action="version", version=f"reelcut {__version__}")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    require_ffmpeg()
+    if not os.path.isfile(args.video):
+        print(f"No such file: {args.video}", file=sys.stderr)
+        return 2
+    if args.min_len >= args.max_len:
+        print("--min must be shorter than --max", file=sys.stderr)
+        return 2
+
+    os.makedirs(args.out, exist_ok=True)
+    info = probe(args.video)
+    print(f"[reelcut] {os.path.basename(args.video)}: {info.width}x{info.height}, "
+          f"{info.duration / 60:.1f} min")
+
+    # 1. Transcript (cached next to the outputs so re-runs are fast).
+    cache = os.path.join(args.out, "transcript.json")
+    t0 = time.time()
+    if args.transcript:
+        transcript = load_transcript(args.transcript)
+        print(f"[reelcut] using transcript {args.transcript}")
+    elif os.path.isfile(cache):
+        transcript = load_transcript(cache)
+        print(f"[reelcut] using cached transcript {cache} (delete it to transcribe again)")
+    else:
+        if not info.has_audio:
+            print("This video has no audio track to transcribe.", file=sys.stderr)
+            return 2
+        print(f"[reelcut] transcribing with Whisper '{args.model}' (first run downloads the model)")
+        transcript = transcribe(args.video, language=args.language,
+                                model_size=args.model, device=args.device)
+        print(f"[reelcut] transcribed in {time.time() - t0:.0f}s")
+    transcript.setdefault("duration", info.duration)
+    save_transcript(transcript, cache)
+    words = transcript["words"]
+    print(f"[reelcut] {len(words)} words, language {transcript['language']}")
+
+    # 2. Pick clips that hold a whole thought.
+    clips = pick_clips(transcript, count=args.clips, min_len=args.min_len, max_len=args.max_len,
+                       min_score=args.min_score)
+    if not clips:
+        print(f"No stretch of {args.min_len:.0f} to {args.max_len:.0f}s of whole sentences was found. "
+              "Try a wider --min/--max range.", file=sys.stderr)
+        return 1
+    if len(clips) < args.clips:
+        print(f"[reelcut] only {len(clips)} clips scored above {args.min_score} without overlapping "
+              "(use --min-score -5 to allow weaker ones)")
+
+    summary = []
+    for n, clip in enumerate(clips, 1):
+        start, end = padded_bounds(clip, words, info.duration)
+        name = f"reel_{n:02d}"
+        item = {
+            "file": f"{name}.mp4",
+            "start": start, "end": end, "duration": round(end - start, 2),
+            "score": round(clip.score, 2),
+            "title": clip.title, "why": clip.reasons, "text": clip.text,
+        }
+        summary.append(item)
+        print(f"\n[{n}] {start:.1f}s to {end:.1f}s ({end - start:.0f}s), score {clip.score:.1f}")
+        print(f"    \"{clip.title}\"")
+        for r in clip.reasons:
+            print(f"    {r}")
+        if args.plan_only:
+            continue
+
+        # 3. Captions, 4. reframe plan, 5. render.
+        clip_words = shift_words(words, start, end - start)
+        write_srt(clip_words, os.path.join(args.out, f"{name}.srt"))
+        ass_name = None
+        if not args.no_captions:
+            ass_name = f"{name}.ass"
+            write_ass(clip_words, os.path.join(args.out, ass_name), end - start,
+                      font=args.font, font_size=args.font_size,
+                      uppercase=args.upper, max_words=args.words)
+        plan = plan_crop(args.video, start, end, info.width, info.height)
+        item["crop"] = {"width": plan.crop_w, "height": plan.crop_h, "steps": plan.steps}
+        t1 = time.time()
+        render_clip(args.video, start, end, plan, ass_name,
+                    os.path.join(args.out, f"{name}.mp4"), info.has_audio)
+        print(f"    rendered {name}.mp4 in {time.time() - t1:.0f}s "
+              f"({len(plan.steps)} framing{'s' if len(plan.steps) != 1 else ''})")
+
+    with open(os.path.join(args.out, "clips.json"), "w", encoding="utf-8") as f:
+        json.dump(summary, f, ensure_ascii=False, indent=2)
+    print(f"\n[reelcut] done: {len(summary)} reels in {os.path.abspath(args.out)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

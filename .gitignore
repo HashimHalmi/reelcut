@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+out/
+output/
+samples/
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.wav
