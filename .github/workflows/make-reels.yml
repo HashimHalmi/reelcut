@@ -99,6 +99,9 @@ jobs:
       - name: Make reels
         if: steps.find.outputs.count != '0'
         run: bash .github/scripts/make_reels.sh
+        env:
+          # Optional: with this repository secret set, Gemini picks the moments.
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 
       - name: Summary
         if: always() && steps.find.outputs.count != '0'

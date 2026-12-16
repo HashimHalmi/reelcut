@@ -114,6 +114,14 @@ To try different picks or caption styles, run again with the same `-o` folder: t
 - A reel never opens on "um" or "ну".
 - Clips scoring below 0 are skipped: you get fewer, better reels rather than a weak one to fill the count. Use `--min-score -5` to allow weaker ones.
 
+**Gemini picks (optional, free).** With a Gemini API key, Gemini reads the transcript and picks the moments, and writes a title and an opening hook for each reel. It skips intros, outros, plugs and lines that answer something the viewer didn't hear. Without a key, or if Gemini is unreachable, the rules above pick instead. Only the transcript text is sent, never the video. On Gemini's free tier, Google may use what you send to improve its products, and people at Google may read it, so don't use it for private recordings.
+
+To turn it on:
+1. Open [Google AI Studio](https://aistudio.google.com), sign in with your Google account and choose **Get API key**, then **Create API key**. Don't add billing: the free tier is enough.
+2. In this repository, open **Settings > Secrets and variables > Actions** and press **New repository secret**. Name it `GEMINI_API_KEY`, paste the key and press **Add secret**.
+
+From then on every run uses Gemini. On your own computer, set the `GEMINI_API_KEY` environment variable instead. `--picker rules` turns it off for one run.
+
 **Framing.** The engine finds camera cuts, finds the face in each shot, and holds one steady 9:16 crop per shot centred on the face it saw most. The crop switches exactly on the camera cuts, so it never jitters. A video that's already vertical is left as it is.
 
 **Split screen (two people side by side).** The reel shows whoever is talking. reelcut watches each person's mouth and, when that's unclear, compares voices. It switches on the first word of a new speaker's turn, ignores "yeah", "mm-hm" and short laughs, and stays put when both talk at once, so the picture doesn't flicker. Turn it off with `--no-speakers`.
@@ -133,7 +141,7 @@ The smoke test uses a synthetic video (NASA's public-domain astronaut portrait, 
 ## Known limits
 
 - **Tested with computer-made speech, not yet a human recording.** On GitHub, a test speaks English and Russian scripts with a speech synthesiser and runs the whole engine, Whisper included. It detects both languages and gets nearly every word right. A real podcast is the next test.
-- **Picks use simple rules, not AI judgement.** They reliably keep whole sentences, but they can't tell a funny story from a dull one. An AI picker (Gemini, free tier) is the next step.
+- **Picks without a Gemini key use simple rules.** They keep whole sentences, but they can't tell a funny story from a dull one.
 - **Two people in one wide shot** (not a split screen): the crop holds on the face seen most often in that shot. Speaker switching works for side-by-side split screens only.
 - **Speed:** on GitHub's free computers, 2 minutes of speech took about 20 seconds to transcribe, and each reel takes 10 to 20 seconds to render. That suggests roughly 10 to 15 minutes for a one-hour video, though real recordings may be slower. GitHub stops a run after 6 hours.
 

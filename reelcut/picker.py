@@ -75,6 +75,8 @@ class Clip:
     score: float
     sentences: list[Sentence]
     reasons: list[str] = field(default_factory=list)
+    label: str | None = None   # a title written by the AI picker
+    hook: str | None = None    # the AI picker's opening line
 
     @property
     def duration(self) -> float:
@@ -90,6 +92,8 @@ class Clip:
 
     @property
     def title(self) -> str:
+        if self.label:
+            return self.label
         first = self.sentences[0].text
         return first if len(first) <= 80 else first[:77].rstrip() + "..."
 

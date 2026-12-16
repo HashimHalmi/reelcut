@@ -45,6 +45,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-captions", action="store_true", help="don't burn captions in")
     p.add_argument("--no-speakers", action="store_true",
                    help="for split screens: don't switch between the two people")
+    p.add_argument("--picker", default="auto", choices=["auto", "gemini", "rules"],
+                   help="who picks the moments: gemini (needs GEMINI_API_KEY), rules, or auto "
+                        "(gemini when a key is set, else rules; default)")
     p.add_argument("--plan-only", action="store_true", help="pick clips and print them, render nothing")
     p.add_argument("--version", action="version", version=f"reelcut {__version__}")
     return p
@@ -101,8 +104,25 @@ def main(argv: list[str] | None = None) -> int:
         clips = [Clip(0.0, info.duration, 0.0, split_sentences(words),
                       ["whole video: it's no longer than the longest reel"])]
     else:
-        clips = pick_clips(transcript, count=args.clips, min_len=args.min_len,
-                           max_len=args.max_len, min_score=args.min_score)
+        clips = []
+        use_ai = args.picker == "gemini" or (args.picker == "auto" and os.environ.get("GEMINI_API_KEY", "").strip())
+        if use_ai:
+            from .ai_picker import AIPickError, pick_clips_ai
+            try:
+                clips, model = pick_clips_ai(transcript, count=args.clips, min_len=args.min_len,
+                                             max_len=args.max_len)
+                print(f"[reelcut] Gemini ({model}) picked {len(clips)} moments")
+            except AIPickError as e:
+                print(f"[reelcut] Gemini couldn't pick ({e}), so the rules pick instead")
+        if len(clips) < args.clips:
+            rule_clips = pick_clips(transcript, count=args.clips + len(clips), min_len=args.min_len,
+                                    max_len=args.max_len, min_score=args.min_score)
+            for c in rule_clips:  # fill up with rule picks that don't overlap
+                if len(clips) >= args.clips:
+                    break
+                if all(c.end <= o.start - 1.0 or c.start >= o.end + 1.0 for o in clips):
+                    clips.append(c)
+            clips.sort(key=lambda c: c.start)
     if not clips and not whole and args.min_len > 5:
         # Short source video (or very choppy speech): relax the limits rather than fail.
         print(f"[reelcut] nothing of {args.min_len:.0f}s or more fits, trying shorter clips")
@@ -126,9 +146,13 @@ def main(argv: list[str] | None = None) -> int:
             "score": round(clip.score, 2),
             "title": clip.title, "why": clip.reasons, "text": clip.text,
         }
+        if clip.hook:
+            item["hook"] = clip.hook
         summary.append(item)
         print(f"\n[{n}] {start:.1f}s to {end:.1f}s ({end - start:.0f}s), score {clip.score:.1f}")
         print(f"    \"{clip.title}\"")
+        if clip.hook:
+            print(f"    hook: {clip.hook}")
         for r in clip.reasons:
             print(f"    {r}")
         if args.plan_only:

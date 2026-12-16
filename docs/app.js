@@ -1,4 +1,4 @@
-import { CHUNK_BYTES, MAX_UPLOAD_BYTES, ReelcutAPI, makeRequestId } from "./reelcut-api.js?v=20261216d";
+import { CHUNK_BYTES, MAX_UPLOAD_BYTES, ReelcutAPI, makeRequestId } from "./reelcut-api.js?v=20261216e";
 
 // ---------- repository and storage ----------
 const DEFAULT = { owner: "HashimHalmi", repo: "reelcut" };
@@ -320,12 +320,13 @@ function reelCard(r, set) {
   return el("article", { class: "reel" },
     el("video", { src: r.url, controls: true, preload: "metadata", playsinline: true }),
     el("div", { class: "body" },
-      el("div", { class: "quote" }, info.title ? `“${info.title}”` : r.name),
+      info.hook ? el("div", { class: "quote" }, info.title) : el("div", { class: "quote" }, info.title ? `“${info.title}”` : r.name),
+      info.hook ? el("div", { class: "hook" }, `“${info.hook}”`) : null,
       el("div", { class: "meta" },
         [info.duration ? `${Math.round(info.duration)} s` : null,
          info.start !== undefined ? `from ${fmtTime(info.start)}` : null, fmtSize(r.size)].filter(Boolean).join(" · ")),
       why.length ? el("details", {}, el("summary", {}, "Why this moment"),
-        el("ul", {}, why.map((w) => el("li", {}, w.replace(/^\+[\d.]+\s*/, ""))))) : null,
+        el("ul", {}, why.map((w) => el("li", {}, w.replace(/^\+[\d.]+\s*/, "").replace(/^picked by Gemini:\s*/, "Gemini: "))))) : null,
       el("div", { class: "actions" },
         el("a", { class: "ghost dl", href: r.url, download: r.name }, "Download"),
         srt ? el("a", { class: "ghost", href: srt.url, download: srt.name, title: "Captions as a subtitle file" }, "Captions") : null),
