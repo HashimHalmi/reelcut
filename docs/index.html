@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>reelcut: long video to reels</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>reelcut</h1>
+      <p class="lead">Upload a long talking video in English or Russian. Get short vertical reels with captions back.</p>
+      <p class="warn">This repository is public, so <strong>anyone can see the videos you upload and the reels made from them.</strong></p>
+    </header>
+
+    <section id="setup" class="card">
+      <h2>1. Connect to GitHub <span id="conn-state" class="pill"></span></h2>
+      <div id="setup-body">
+        <p>The page needs a GitHub token to upload the video and start the run. You make it once, on GitHub:</p>
+        <ol>
+          <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub's page for a new fine-grained token</a>.</li>
+          <li>Name it <code>reelcut page</code> and choose an expiry, for example 90 days.</li>
+          <li>Under <b>Repository access</b>, choose <b>Only select repositories</b> and pick <b id="repo-name">reelcut</b>.</li>
+          <li>Under <b>Permissions</b>, add <b>Actions</b> and <b>Contents</b>, and set both to <b>Read and write</b>.</li>
+          <li>Press <b>Generate token</b>, copy it, and paste it below.</li>
+        </ol>
+        <label for="token">Token</label>
+        <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_...">
+        <label class="check"><input id="remember" type="checkbox" checked> Remember it on this browser</label>
+        <button id="save-token" type="button">Connect</button>
+        <p class="small">The token stays in this browser and is only sent to GitHub (api.github.com). Never paste it into a chat or share it with anyone. It can only touch the reelcut repository.</p>
+      </div>
+      <p id="setup-done" class="small hidden">Connected to <b id="repo-label"></b>. <button id="forget" type="button" class="link">Forget token</button></p>
+      <p id="setup-msg" class="msg"></p>
+    </section>
+
+    <section id="make" class="card">
+      <h2>2. Make reels</h2>
+      <label for="file">Video file (up to 90 MB)</label>
+      <input id="file" type="file" accept="video/*,.mp4,.mov,.m4v,.mkv,.webm">
+      <details id="big">
+        <summary>Video bigger than 90 MB?</summary>
+        <ol class="small">
+          <li>On the repository page, open <b>Releases</b>, then <b>Draft a new release</b>.</li>
+          <li>Under <b>Choose a tag</b>, type a name such as <code>videos-1</code> and pick <b>Create new tag</b>.</li>
+          <li>Drag in the video (up to 2 GB), wait for it to upload, and press <b>Publish release</b>.</li>
+          <li>Right-click the video's name in the release, copy its link, and paste it here:</li>
+        </ol>
+        <input id="link" type="url" placeholder="https://github.com/.../releases/download/videos-1/talk.mp4">
+      </details>
+
+      <div class="grid">
+        <label>Reels <input id="clips" type="number" min="1" max="15" value="3"></label>
+        <label>Shortest (s) <input id="min" type="number" min="5" max="170" value="20"></label>
+        <label>Longest (s) <input id="max" type="number" min="10" max="180" value="60"></label>
+        <label>Language
+          <select id="language"><option value="auto">Auto (English or Russian)</option><option value="en">English</option><option value="ru">Russian</option></select>
+        </label>
+        <label>Accuracy
+          <select id="model"><option value="base">Fast</option><option value="small" selected>Normal</option><option value="medium">High (slower)</option><option value="large-v3">Highest (slowest)</option></select>
+        </label>
+        <label>Captions
+          <select id="captions"><option value="normal">Normal</option><option value="capitals">CAPITALS</option><option value="none">None</option></select>
+        </label>
+      </div>
+      <button id="go" type="button">Make reels</button>
+      <p id="make-msg" class="msg"></p>
+
+      <ol id="progress" class="progress hidden">
+        <li data-step="upload">Upload the video</li>
+        <li data-step="start">Start the run on GitHub</li>
+        <li data-step="run">Transcribe, pick clips, cut and caption <span id="run-detail" class="small"></span></li>
+        <li data-step="done">Reels ready</li>
+      </ol>
+      <div id="result"></div>
+    </section>
+
+    <section id="history" class="card">
+      <h2>Your reels</h2>
+      <div id="history-list" class="small">Connect to see reels you made earlier.</div>
+    </section>
+
+    <footer class="small">Runs on GitHub's free computers with open-source Whisper and FFmpeg. Reels made here stay in the repository's Releases until you delete them.</footer>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

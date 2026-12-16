@@ -1,4 +1,5 @@
 name: Make reels
+run-name: ${{ inputs.request_id && format('Make reels {0}', inputs.request_id) || 'Make reels' }}
 
 # Runs on GitHub's free computers. Two ways to start it:
 # 1. Upload a video into the input/ folder: it runs by itself.
@@ -37,9 +38,15 @@ on:
         type: choice
         options: [normal, capitals, none]
         default: normal
+      request_id:
+        description: "Leave empty (set by the upload page: publishes the reels as a release)"
+        default: ""
+      cleanup_branch:
+        description: "Leave empty (set by the upload page: its temporary upload branch)"
+        default: ""
 
 permissions:
-  contents: read
+  contents: write   # to publish reels for the upload page and remove its upload branch
 
 jobs:
   reels:
@@ -54,6 +61,9 @@ jobs:
       LANGUAGE: ${{ inputs.language || 'auto' }}
       MODEL: ${{ inputs.model || 'small' }}
       CAPTION_STYLE: ${{ inputs.caption_style || 'normal' }}
+      REQUEST_ID: ${{ inputs.request_id }}
+      CLEANUP_BRANCH: ${{ inputs.cleanup_branch }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
 
@@ -101,3 +111,17 @@ jobs:
           path: reels/
           retention-days: 30
           if-no-files-found: warn
+
+      - name: Publish the reels for the upload page
+        if: success() && env.REQUEST_ID != '' && steps.find.outputs.count != '0'
+        run: bash .github/scripts/publish_reels.sh
+
+      - name: Remove the temporary upload branch
+        if: always() && env.CLEANUP_BRANCH != ''
+        run: |
+          if [[ "$CLEANUP_BRANCH" =~ ^upload-[A-Za-z0-9-]+$ ]]; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$CLEANUP_BRANCH" \
+              && echo "Removed $CLEANUP_BRANCH" || echo "::warning::Couldn't remove $CLEANUP_BRANCH"
+          else
+            echo "::warning::Not removing '$CLEANUP_BRANCH': only upload-* branches are removed"
+          fi
