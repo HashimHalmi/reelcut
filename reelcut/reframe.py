@@ -24,6 +24,8 @@ class CropPlan:
     crop_w: int
     crop_h: int
     steps: list[tuple[float, int]]  # (time from clip start, x offset)
+    y: int | None = None            # top edge; None = centred vertically
+    speakers: list | None = None    # for split screens: (time, panel) steps, 0 = left
 
     def x_expression(self) -> str:
         """FFmpeg expression for crop x, switching value at each shot start."""
@@ -146,3 +148,28 @@ def _dominant(centers: list[float], crop_w: int) -> float:
         if len(group) > best_count:
             best_count, best_mid = len(group), float(np.median(group))
     return best_mid
+
+
+def plan_for_speakers(result: dict, width: int, height: int, aspect: float = 9 / 16) -> CropPlan:
+    """Crop that stays inside the active speaker's panel, centred on their face."""
+    panels = result["panels"]
+    pw = min(p.width for p in panels)
+    crop_h = height - (height % 2)
+    crop_w = int(round(crop_h * aspect))
+    y = None
+    if crop_w > pw:  # tall, narrow panels: use the panel's full width and crop height instead
+        crop_w = pw - (pw % 2)
+        crop_h = int(round(crop_w / aspect))
+        crop_h -= crop_h % 2
+    crop_w -= crop_w % 2
+    xs = []
+    for p in panels:
+        x = int(round(p.face_x - crop_w / 2))
+        x = max(p.x0, min(p.x0 + p.width - crop_w, x))
+        xs.append(x - (x % 2))
+    if crop_h < height:
+        fy = float(np.median([p.face_y for p in panels]))
+        y = int(max(0, min(height - crop_h, fy - crop_h * 0.42)))
+        y -= y % 2
+    steps = [(t, xs[panel]) for t, panel in result["steps"]]
+    return CropPlan(crop_w, crop_h, steps, y=y, speakers=result["steps"])

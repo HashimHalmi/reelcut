@@ -141,6 +141,28 @@ def test_read_wav_matches_ffmpeg_output():
     assert abs(len(audio) - 24000) < 50
     assert 0.05 < float(abs(audio).max()) <= 1.0
 
+
+def test_speaker_switching_rules():
+    from reelcut.speakers import Phrase, speaker_steps
+
+    def ph(a, b, panel, text="we talk about this"):
+        words = [{"word": w, "start": a, "end": b} for w in text.split()]
+        return Phrase(a, b, words, panel, 1.0)
+
+    phrases = [
+        ph(0.0, 5.0, 0),
+        ph(5.2, 5.6, 1, "yeah"),             # backchannel: ignored
+        ph(5.8, 6.5, 1),                     # under 1 s: ignored
+        ph(7.0, 9.0, 0),
+        ph(9.5, 12.0, 1),                    # real turn: switch
+        ph(12.3, 13.0, 0, "mm-hm right"),    # backchannel: ignored
+        ph(12.6, 13.4, 0),                   # under 1 s: ignored
+        ph(16.0, 19.0, 0),                   # real turn: switch back
+        ph(16.5, 18.0, 1),                   # within 1.2 s of that switch: ignored (no flicker)
+        ph(19.5, 21.0, None),                # unclear: stay
+    ]
+    assert speaker_steps(phrases, 25.0) == [(0.0, 0), (9.4, 1), (15.9, 0)]
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

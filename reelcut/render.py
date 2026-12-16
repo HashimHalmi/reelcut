@@ -20,7 +20,8 @@ def render_clip(video_path: str, start: float, end: float, plan: CropPlan,
     out_dir = os.path.dirname(os.path.abspath(out_path))
     x_expr = plan.x_expression().replace(",", "\\,")
     vf = (
-        f"crop=w={plan.crop_w}:h={plan.crop_h}:x='{x_expr}':y=(ih-{plan.crop_h})/2,"
+        f"crop=w={plan.crop_w}:h={plan.crop_h}:x='{x_expr}':"
+        f"y={plan.y if plan.y is not None else f'(ih-{plan.crop_h})/2'},"
         f"scale={out_w}:{out_h}:force_original_aspect_ratio=decrease:flags=lanczos,"
         f"pad={out_w}:{out_h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
     )

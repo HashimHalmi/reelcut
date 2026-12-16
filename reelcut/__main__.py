@@ -12,7 +12,8 @@ from . import __version__
 from .captions import shift_words, write_ass, write_srt
 from .media import probe, require_ffmpeg
 from .picker import Clip, padded_bounds, pick_clips, split_sentences
-from .reframe import plan_crop
+from .reframe import plan_crop, plan_for_speakers
+from .speakers import plan_speakers
 from .render import render_clip
 from .transcribe import load_transcript, save_transcript, transcribe
 
@@ -42,6 +43,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--words", type=int, default=3, help="words per caption line (default: 3)")
     p.add_argument("--upper", action="store_true", help="captions in capital letters")
     p.add_argument("--no-captions", action="store_true", help="don't burn captions in")
+    p.add_argument("--no-speakers", action="store_true",
+                   help="for split screens: don't switch between the two people")
     p.add_argument("--plan-only", action="store_true", help="pick clips and print them, render nothing")
     p.add_argument("--version", action="version", version=f"reelcut {__version__}")
     return p
@@ -140,8 +143,22 @@ def main(argv: list[str] | None = None) -> int:
             write_ass(clip_words, os.path.join(args.out, ass_name), end - start,
                       font=args.font, font_size=args.font_size,
                       uppercase=args.upper, max_words=args.words)
-        plan = plan_crop(args.video, start, end, info.width, info.height)
+        plan = None
+        if info.width > info.height and not args.no_speakers:
+            try:
+                result = plan_speakers(args.video, start, end, info.width, info.height, clip_words)
+            except Exception as e:  # noqa: BLE001  never lose a reel over this
+                print(f"    speaker detection skipped: {e}")
+                result = None
+            if result:
+                plan = plan_for_speakers(result, info.width, info.height)
+                names = ["left", "right"]
+                print("    split screen: " + ", ".join(f"{t:.1f}s {names[p]}" for t, p in plan.speakers))
+        if plan is None:
+            plan = plan_crop(args.video, start, end, info.width, info.height)
         item["crop"] = {"width": plan.crop_w, "height": plan.crop_h, "steps": plan.steps}
+        if plan.speakers:
+            item["speakers"] = [{"at": t, "panel": ["left", "right"][p]} for t, p in plan.speakers]
         t1 = time.time()
         render_clip(args.video, start, end, plan, ass_name,
                     os.path.join(args.out, f"{name}.mp4"), info.has_audio)
