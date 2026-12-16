@@ -117,10 +117,10 @@ The smoke test uses a synthetic video (NASA's public-domain astronaut portrait, 
 
 ## Known limits
 
-- **Not yet tested on real speech.** Transcription uses faster-whisper as documented, and its code is tested against a stand-in model, but the real Whisper model has not yet been run on a real recording. The first real run is the real test.
+- **Tested with computer-made speech, not yet a human recording.** On GitHub, a test speaks English and Russian scripts with a speech synthesiser and runs the whole engine, Whisper included. It detects both languages and hears every word. A real podcast is the next test.
 - **Picks use simple rules, not AI judgement.** They reliably keep whole sentences, but they can't tell a funny story from a dull one. An AI picker (Gemini, free tier) is the next step.
 - **Two people in one wide shot:** the crop holds on the face seen most often in that shot. It doesn't yet switch to whoever is talking.
-- **Speed:** transcription is the slow step on a laptop without a graphics card. `--model base` is faster and less accurate.
+- **Speed:** on GitHub's free computers, 2 minutes of speech took about 20 seconds to transcribe, and each reel takes 10 to 20 seconds to render. That suggests roughly 10 to 15 minutes for a one-hour video, though real recordings may be slower. GitHub stops a run after 6 hours.
 
 ## Roadmap
 

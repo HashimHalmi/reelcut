@@ -80,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         if not info.has_audio:
             print("This video has no audio track to transcribe.", file=sys.stderr)
             return 2
-        print(f"[reelcut] transcribing with Whisper '{args.model}' (first run downloads the model)")
+        print(f"[reelcut] transcribing with Whisper '{args.model}' (the model downloads the first time)")
         transcript = transcribe(args.video, language=args.language,
                                 model_size=args.model, device=args.device,
                                 compute_type=args.compute_type)
