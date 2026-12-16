@@ -34,6 +34,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--model", default="small",
                    help="Whisper model: tiny, base, small, medium, large-v3 (default: small)")
     p.add_argument("--device", default="auto", help="cpu, cuda or auto (default: auto)")
+    p.add_argument("--compute-type", default="auto",
+                   help="Whisper precision: auto (int8 on CPU, float16 on GPU), int8, float32 ...")
     p.add_argument("--transcript", help="use this transcript JSON instead of transcribing")
     p.add_argument("--font", default="Arial", help="caption font name (default: Arial)")
     p.add_argument("--font-size", type=int, default=96, help="caption size on a 1080x1920 frame (default: 96)")
@@ -55,8 +57,13 @@ def main(argv: list[str] | None = None) -> int:
         print("--min must be shorter than --max", file=sys.stderr)
         return 2
 
+    try:
+        info = probe(args.video)
+    except Exception:  # noqa: BLE001
+        print(f"Couldn't read {args.video} as a video. Is the file complete and a real video?",
+              file=sys.stderr)
+        return 2
     os.makedirs(args.out, exist_ok=True)
-    info = probe(args.video)
     print(f"[reelcut] {os.path.basename(args.video)}: {info.width}x{info.height}, "
           f"{info.duration / 60:.1f} min")
 
@@ -75,7 +82,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(f"[reelcut] transcribing with Whisper '{args.model}' (first run downloads the model)")
         transcript = transcribe(args.video, language=args.language,
-                                model_size=args.model, device=args.device)
+                                model_size=args.model, device=args.device,
+                                compute_type=args.compute_type)
         print(f"[reelcut] transcribed in {time.time() - t0:.0f}s")
     transcript.setdefault("duration", info.duration)
     save_transcript(transcript, cache)

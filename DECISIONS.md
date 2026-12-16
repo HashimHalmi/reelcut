@@ -20,3 +20,8 @@ Choices made while building stage 1, so they can be revisited.
 | Transcript cached in the output folder | Re-running for new picks or caption styles skips the slow step | |
 | No licence file | The repo is public, but with no licence nobody may reuse the code; you keep all rights while it may become a paid product | You decide to open-source it |
 | Tested with a synthetic video, not a real recording | My cloud computer can't download the Whisper model or sample videos | First real run on your computer |
+| Runs on GitHub Actions, free runners, CPU only | You asked to run it on GitHub with no installs; Actions is free for public repositories | Videos get long enough to hit the 6-hour job limit |
+| Two triggers: a video pushed into `input/`, or a manual run with a repo path or a direct link | The browser upload limit is 25 MB, so big files go in a release and are passed as a link | |
+| Whisper model and pip packages cached between runs | Saves downloading about 500 MB every run | |
+| Whisper runs in int8 on CPU | Faster and lighter on GitHub's CPU-only computers | |
+| A test run on GitHub with espeak-ng speech in English and Russian | My cloud computer can't download Whisper, but GitHub's can; this is the first real-speech test | |

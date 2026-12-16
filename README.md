@@ -9,7 +9,32 @@ long video  ->  transcript with word timings  ->  pick clips that keep a whole t
             ->  cut  ->  follow the face into 9:16  ->  burn in captions  ->  even out loudness
 ```
 
-## Setup
+## Run it on GitHub (nothing to install)
+
+GitHub runs reelcut for free on its own computers. This repository is **public**, so any video you put in it can be seen by anyone.
+
+**Videos up to 25 MB**
+
+1. Open the `input` folder, then **Add file > Upload files**.
+2. Drag in your video and press **Commit changes**. GitHub starts making reels by itself.
+3. Open the **Actions** tab and click the newest **Make reels** run. A yellow dot means it's working; a green tick means it's done.
+4. On the finished run, scroll to **Artifacts** and click **reels** to download a zip with the reels, captions and `clips.json`.
+
+**Bigger videos (up to 2 GB)**
+
+The website only takes 25 MB per file in a folder, but a release can hold files up to 2 GB.
+
+1. On the repository's main page, click **Releases**, then **Draft a new release**.
+2. Under **Choose a tag**, type a name such as `videos-1` and pick **Create new tag**.
+3. Drag the video into the box for attaching files, wait for it to upload, then press **Publish release**.
+4. Right-click the video's name in the published release and copy its link.
+5. Open **Actions > Make reels > Run workflow**, paste the link into **Video**, and press **Run workflow**.
+
+**Options:** **Run workflow** also lets you choose the number of reels, their length, the language, the Whisper model and the caption style. To run again on a video that's already in `input`, type its path, for example `input/my_talk.mp4`.
+
+Reels stay downloadable for 30 days. Deleting a video from `input` later doesn't remove it from the repository's history.
+
+## Run it on your own computer
 
 You need **Python 3.10 or newer** and **FFmpeg**.
 

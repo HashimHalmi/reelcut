@@ -10,3 +10,7 @@ samples/
 *.mkv
 *.webm
 *.wav
+
+# Videos placed in input/ are meant to be committed (GitHub runs reelcut on them)
+!input/
+!input/**

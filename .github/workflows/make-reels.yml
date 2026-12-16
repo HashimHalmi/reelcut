@@ -1,0 +1,116 @@
+name: Make reels
+
+# Runs on GitHub's free computers. Two ways to start it:
+# 1. Upload a video into the input/ folder: it runs by itself.
+# 2. Actions tab > Make reels > Run workflow: give a file in input/ or a direct download link.
+
+on:
+  push:
+    paths:
+      - "input/**"
+  workflow_dispatch:
+    inputs:
+      video:
+        description: "Video: a file in this repo (input/my_talk.mp4) or a direct download link"
+        required: true
+      clips:
+        description: "How many reels"
+        default: "3"
+      min_seconds:
+        description: "Shortest reel, seconds"
+        default: "20"
+      max_seconds:
+        description: "Longest reel, seconds"
+        default: "60"
+      language:
+        description: "Spoken language"
+        type: choice
+        options: [auto, en, ru]
+        default: auto
+      model:
+        description: "Whisper model (bigger = more accurate, slower)"
+        type: choice
+        options: [base, small, medium, large-v3]
+        default: small
+      caption_style:
+        description: "Captions"
+        type: choice
+        options: [normal, capitals, none]
+        default: normal
+
+permissions:
+  contents: read
+
+jobs:
+  reels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      VIDEO_INPUT: ${{ inputs.video }}
+      CLIPS: ${{ inputs.clips || '3' }}
+      MIN_SECONDS: ${{ inputs.min_seconds || '20' }}
+      MAX_SECONDS: ${{ inputs.max_seconds || '60' }}
+      LANGUAGE: ${{ inputs.language || 'auto' }}
+      MODEL: ${{ inputs.model || 'small' }}
+      CAPTION_STYLE: ${{ inputs.caption_style || 'normal' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the video
+        id: find
+        run: bash .github/scripts/find_videos.sh
+
+      - uses: actions/setup-python@v5
+        if: steps.find.outputs.count != '0'
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install FFmpeg and fonts
+        if: steps.find.outputs.count != '0'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends ffmpeg fonts-liberation fonts-dejavu-core
+
+      - name: Install reelcut
+        if: steps.find.outputs.count != '0'
+        run: pip install -r requirements.txt
+
+      - name: Reuse the downloaded Whisper model
+        if: steps.find.outputs.count != '0'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-${{ env.MODEL }}-v1
+
+      - name: Make reels
+        if: steps.find.outputs.count != '0'
+        run: |
+          extra=()
+          [ "$CAPTION_STYLE" = "capitals" ] && extra+=(--upper)
+          [ "$CAPTION_STYLE" = "none" ] && extra+=(--no-captions)
+          failed=0
+          while IFS= read -r video; do
+            name=$(basename "${video%.*}" | tr -c 'A-Za-z0-9_\n-' '_')
+            echo "::group::$video"
+            python -m reelcut "$video" -o "reels/$name" -n "$CLIPS" \
+              --min "$MIN_SECONDS" --max "$MAX_SECONDS" \
+              --language "$LANGUAGE" --model "$MODEL" "${extra[@]}" \
+              || { failed=1; echo "::error::reelcut failed on $video"; }
+            echo "::endgroup::"
+          done < work/videos.txt
+          exit $failed
+
+      - name: Summary
+        if: always() && steps.find.outputs.count != '0'
+        run: python .github/scripts/summary.py reels >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload reels
+        if: always() && steps.find.outputs.count != '0'
+        uses: actions/upload-artifact@v4
+        with:
+          name: reels
+          path: reels/
+          retention-days: 30
+          if-no-files-found: warn

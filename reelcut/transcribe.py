@@ -35,13 +35,14 @@ def transcribe(
     language: str = "auto",
     model_size: str = "small",
     device: str = "auto",
-    compute_type: str = "default",
+    compute_type: str = "auto",
     progress: bool = True,
 ) -> dict:
     """Transcribe English or Russian speech with word-level timestamps.
 
     language: "auto" (choose between English and Russian), "en" or "ru".
     model_size: tiny, base, small, medium, large-v3 (bigger = slower, more accurate).
+    compute_type: "auto" uses int8 on a CPU (fast, small) and float16 on a GPU.
     """
     from faster_whisper import WhisperModel, decode_audio
 
@@ -54,6 +55,8 @@ def transcribe(
         audio = decode_audio(wav, sampling_rate=16000)
 
     duration = len(audio) / 16000.0
+    if compute_type == "auto":
+        compute_type = "float16" if _has_cuda() and device in ("auto", "cuda") else "int8"
     model = WhisperModel(model_size, device=device, compute_type=compute_type)
 
     if language == "auto":
@@ -92,6 +95,15 @@ def transcribe(
             print(f"[transcribe] {seg.end / 60:.1f} of {duration / 60:.1f} min")
 
     return {"language": language, "duration": round(duration, 3), "words": words}
+
+
+def _has_cuda() -> bool:
+    try:
+        import ctranslate2
+
+        return ctranslate2.get_cuda_device_count() > 0
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def load_transcript(path: str) -> dict:
