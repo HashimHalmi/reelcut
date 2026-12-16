@@ -78,6 +78,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # The upload page calls api.github.com from the browser, so it must allow that.
+      # uploads.github.com is checked for information only: it doesn't allow it,
+      # which is why the page uploads through the Git API instead.
       - name: Check GitHub allows browser requests (CORS)
         run: |
           origin="https://${GITHUB_REPOSITORY_OWNER,,}.github.io"
@@ -91,6 +94,12 @@ jobs:
               -H "Access-Control-Request-Method: POST" \
               -H "Access-Control-Request-Headers: authorization,content-type")
             echo "$headers" | grep -iE '^HTTP|^access-control' || true
-            echo "$headers" | grep -qi '^access-control-allow-origin' || { echo "::error::$url does not allow browser requests"; fail=1; }
+            if echo "$headers" | grep -qi '^access-control-allow-origin'; then
+              echo "allows browser requests"
+            elif [[ "$url" == https://api.github.com/* ]]; then
+              echo "::error::$url no longer allows browser requests; the upload page will not work"; fail=1
+            else
+              echo "::notice::$url does not allow browser requests (expected)"
+            fi
           done
           exit $fail
