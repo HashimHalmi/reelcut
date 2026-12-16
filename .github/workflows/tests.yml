@@ -53,6 +53,18 @@ jobs:
           path: ~/.cache/huggingface
           key: whisper-small-v1
       - run: python tests/speech_test.py --model small --keep speech-test-reels
+      - name: Run the Make reels scripts on the spoken test video
+        env:
+          REELCUT_EVENT: workflow_dispatch
+          VIDEO_INPUT: speech-test-reels/talk_ru.mp4
+          CLIPS: "2"
+          MAX_SECONDS: "45"
+          CAPTION_STYLE: capitals
+        run: |
+          bash .github/scripts/find_videos.sh
+          bash .github/scripts/make_reels.sh
+          test -s reels/talk_ru/clips.json
+          python .github/scripts/summary.py reels | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

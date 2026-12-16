@@ -86,21 +86,7 @@ jobs:
 
       - name: Make reels
         if: steps.find.outputs.count != '0'
-        run: |
-          extra=()
-          [ "$CAPTION_STYLE" = "capitals" ] && extra+=(--upper)
-          [ "$CAPTION_STYLE" = "none" ] && extra+=(--no-captions)
-          failed=0
-          while IFS= read -r video; do
-            name=$(basename "${video%.*}" | tr -c 'A-Za-z0-9_\n-' '_')
-            echo "::group::$video"
-            python -m reelcut "$video" -o "reels/$name" -n "$CLIPS" \
-              --min "$MIN_SECONDS" --max "$MAX_SECONDS" \
-              --language "$LANGUAGE" --model "$MODEL" "${extra[@]}" \
-              || { failed=1; echo "::error::reelcut failed on $video"; }
-            echo "::endgroup::"
-          done < work/videos.txt
-          exit $failed
+        run: bash .github/scripts/make_reels.sh
 
       - name: Summary
         if: always() && steps.find.outputs.count != '0'

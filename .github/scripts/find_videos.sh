@@ -5,7 +5,9 @@ mkdir -p work
 : > work/videos.txt
 VIDEO_RE='\.(mp4|mov|m4v|mkv|webm|avi)$'
 
-if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+# REELCUT_EVENT lets the test workflow use the manual-run path.
+EVENT="${REELCUT_EVENT:-${GITHUB_EVENT_NAME}}"
+if [ "$EVENT" = "workflow_dispatch" ]; then
   case "${VIDEO_INPUT}" in
     http://*|https://*)
       name=$(basename "${VIDEO_INPUT%%[?#]*}")

@@ -101,6 +101,7 @@ def main() -> None:
             os.makedirs(dest, exist_ok=True)
             for name in os.listdir(out):
                 subprocess.run(["cp", os.path.join(out, name), dest], check=True)
+            subprocess.run(["cp", video, args.keep], check=True)
 
     if failures:
         print("FAILED:\n  " + "\n  ".join(failures))
