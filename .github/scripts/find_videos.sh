@@ -16,6 +16,23 @@ if [ "$EVENT" = "workflow_dispatch" ]; then
       curl -fsSL --retry 3 -o "work/$name" -- "${VIDEO_INPUT}"
       echo "work/$name" >> work/videos.txt
       ;;
+    branch:*)
+      # Uploaded by the website to a temporary branch, possibly in parts.
+      spec="${VIDEO_INPUT#branch:}"; branch="${spec%%/*}"; name="${spec#*/}"
+      if ! [[ "$branch" =~ ^upload-[A-Za-z0-9-]+$ && "$name" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+        echo "::error::Not a valid upload: ${VIDEO_INPUT}"; exit 1
+      fi
+      echo "Fetching the uploaded video from $branch"
+      git fetch -q --no-tags --depth=1 origin "refs/heads/$branch:refs/remotes/origin/$branch"
+      : > "work/$name"
+      git ls-tree --name-only "origin/$branch" video/ | sort | while IFS= read -r part; do
+        case "$part" in "video/$name"|"video/$name".part[0-9][0-9][0-9][0-9])
+          git cat-file blob "origin/$branch:$part" >> "work/$name" ;;
+        esac
+      done
+      if [ ! -s "work/$name" ]; then echo "::error::The upload on $branch is empty"; exit 1; fi
+      echo "work/$name" >> work/videos.txt
+      ;;
     *)
       if [ ! -f "${VIDEO_INPUT}" ]; then
         echo "::error::There is no file called '${VIDEO_INPUT}' in the repository. Use a path like input/my_talk.mp4."

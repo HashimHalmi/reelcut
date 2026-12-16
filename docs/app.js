@@ -1,4 +1,4 @@
-import { MAX_UPLOAD_BYTES, ReelcutAPI, makeRequestId } from "./reelcut-api.js";
+import { CHUNK_BYTES, MAX_UPLOAD_BYTES, ReelcutAPI, makeRequestId } from "./reelcut-api.js";
 
 // ---------- repository and storage ----------
 const DEFAULT = { owner: "HashimHalmi", repo: "reelcut" };
@@ -114,12 +114,12 @@ function setFile(file) {
   drop.classList.toggle("has", !!chosen);
   if (!chosen) {
     $("drop-title").textContent = "Drop a video here";
-    $("drop-sub").textContent = "or click to choose · up to 90 MB";
+    $("drop-sub").textContent = "or click to choose · up to 2 GB";
     return;
   }
   $("drop-title").textContent = chosen.name;
   $("drop-sub").textContent = chosen.size > MAX_UPLOAD_BYTES
-    ? `${fmtSize(chosen.size)}: too big to upload here. Use a link below.`
+    ? `${fmtSize(chosen.size)}: over the 2 GB limit`
     : `${fmtSize(chosen.size)} · ready`;
 }
 $("file").addEventListener("change", () => setFile($("file").files[0]));
@@ -128,29 +128,42 @@ const dropZone = $("drop");
 ["dragleave", "drop"].forEach((ev) => dropZone.addEventListener(ev, (e) => { e.preventDefault(); dropZone.classList.remove("over"); }));
 dropZone.addEventListener("drop", (e) => { const f = e.dataTransfer.files[0]; if (f) setFile(f); });
 
-function readAsBase64(file) {
+function readAsBase64(blob) {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result).split(",", 2)[1] || "");
     r.onerror = () => reject(new Error("Couldn't read the file."));
-    r.readAsDataURL(file);
+    r.readAsDataURL(blob);
   });
 }
 
+// A pasted link: add https:// if it's missing, and turn away YouTube with a clear reason.
+function cleanLink(raw) {
+  let link = raw.trim();
+  if (!link) return { link: "" };
+  if (/(^|\/\/|\.)(youtube\.com|youtu\.be)\b/i.test(link)) {
+    return { error: "YouTube links can't be used: YouTube doesn't allow downloading. For your own videos, download the file in YouTube Studio and drop it in here." };
+  }
+  if (!/^https?:\/\//i.test(link)) link = "https://" + link.replace(/^\/+/, "");
+  try { new URL(link); } catch { return { error: "That doesn't look like a web link." }; }
+  return { link };
+}
+const chunkMB = Number(new URLSearchParams(location.search).get("chunk")); // testing: smaller parts
+const CHUNK = chunkMB > 0 ? chunkMB * 1024 * 1024 : CHUNK_BYTES;
+
 $("go").addEventListener("click", () => {
   if (!api) { openSetup(); return; }
-  const link = $("link").value.trim();
-  const useFile = chosen && chosen.size <= MAX_UPLOAD_BYTES ? chosen : null;
-  if (!useFile && !link) {
-    if (chosen) {
-      document.querySelector(".biglink").open = true;
-      toast(`This video is ${fmtSize(chosen.size)}. Over 90 MB, upload it to a release and paste the link.`, true);
-    } else {
-      toast("Choose a video first, or paste a link to one.", true);
-    }
+  const useFile = chosen || null;
+  let link = "";
+  if (!useFile) {
+    const cleaned = cleanLink($("link").value);
+    if (cleaned.error) { document.querySelector(".biglink").open = true; toast(cleaned.error, true); return; }
+    link = cleaned.link;
+    if (!link) { toast("Choose a video first, or paste a link to one.", true); return; }
+  } else if (useFile.size > MAX_UPLOAD_BYTES) {
+    toast(`This video is ${fmtSize(useFile.size)}. Videos can be up to 2 GB.`, true);
     return;
   }
-  if (!useFile && !/^https:\/\//i.test(link)) { toast("The link must start with https://", true); return; }
   const [minSeconds, maxSeconds] = $("length").value.split("-").map(Number);
   const id = makeRequestId();
   const name = useFile ? useFile.name : decodeURIComponent(link.split("?")[0].split("/").pop() || "video");
@@ -169,10 +182,17 @@ async function runJob(id, file, link, opts) {
     let video = link, branch = "";
     if (file) {
       window.addEventListener("beforeunload", guard);
-      setStep(id, "upload", "active", `Sending ${fmtSize(file.size)} to GitHub · keep this page open`);
-      const b64 = await readAsBase64(file);
-      const up = await api.uploadVideo(b64, file.name, id, (s) => setStep(id, "upload", "active", s));
-      video = up.url;
+      const up = await api.uploadVideoParts({
+        fileName: file.name, size: file.size, requestId: id, chunkBytes: CHUNK,
+        readPart: (start, end) => readAsBase64(file.slice(start, end)),
+        onProgress: (sent, total, part, parts) => {
+          const pct = Math.floor((sent / total) * 100);
+          setStep(id, "upload", "active", parts > 1
+            ? `${pct}% · ${fmtSize(sent)} of ${fmtSize(total)} · keep this page open`
+            : `Sending ${fmtSize(total)} to GitHub · keep this page open`);
+        },
+      });
+      video = up.video;
       branch = up.branch;
       window.removeEventListener("beforeunload", guard);
     }

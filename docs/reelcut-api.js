@@ -7,7 +7,8 @@
 // (uploads.github.com) doesn't accept requests from web pages.
 
 export const WORKFLOW_FILE = "make-reels.yml";
-export const MAX_UPLOAD_BYTES = 90 * 1024 * 1024; // the Git blob API takes up to 100 MB
+export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
+export const CHUNK_BYTES = 24 * 1024 * 1024; // each part well under the Git blob API's 100 MB limit
 
 export function makeRequestId(now = new Date()) {
   const pad = (n) => String(n).padStart(2, "0");
@@ -53,7 +54,7 @@ export class ReelcutAPI {
     return `https://api.github.com/repos/${this.owner}/${this.repo}`;
   }
 
-  async request(method, path, body) {
+  async request(method, path, body, attempt = 0) {
     const res = await this.fetch(path.startsWith("http") ? path : this.base + path, {
       method,
       headers: {
@@ -68,6 +69,13 @@ export class ReelcutAPI {
     const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = { message: text }; }
+    // GitHub slows down big uploads now and then ("secondary rate limit"): wait and retry.
+    const limited = res.status === 429 || (res.status === 403 && /rate limit/i.test((data && data.message) || ""));
+    if (limited && attempt < 4) {
+      const after = Number(res.headers && res.headers.get && res.headers.get("retry-after")) || 30 * (attempt + 1);
+      await new Promise((r) => setTimeout(r, Math.min(after, 120) * 1000));
+      return this.request(method, path, body, attempt + 1);
+    }
     if (!res.ok) {
       const msg = (data && data.message) || res.statusText;
       if (res.status === 401) throw new GitHubError(401, "GitHub didn't accept the token. Check it was copied whole and hasn't expired.");
@@ -88,24 +96,40 @@ export class ReelcutAPI {
 
   /**
    * Puts the video on its own new branch (upload-<id>) as one commit with no history,
-   * so the main branch never grows. The workflow deletes the branch when done.
-   * base64: the file's bytes, base64-encoded.
+   * so the main branch never grows. Big files go up in parts (name.part0001, ...),
+   * which the workflow joins again. The workflow deletes the branch when done.
+   *   readPart(start, end) -> Promise<base64 of bytes start..end>
+   *   onProgress(sentBytes, totalBytes, partNumber, partCount)
+   * Returns { branch, name, video } where video is what to pass to startRun.
    */
-  async uploadVideo(base64, fileName, requestId, onStage = () => {}) {
+  async uploadVideoParts({ fileName, size, readPart, requestId, chunkBytes = CHUNK_BYTES,
+                           onProgress = () => {} }) {
+    if (size > MAX_UPLOAD_BYTES) throw new Error("Videos can be up to 2 GB.");
     const name = safeFileName(fileName);
     const branch = `upload-${requestId}`;
-    onStage("Sending the video to GitHub");
-    const blob = await this.request("POST", "/git/blobs", { content: base64, encoding: "base64" });
-    onStage("Saving it on a temporary branch");
-    const tree = await this.request("POST", "/git/trees", {
-      tree: [{ path: `video/${name}`, mode: "100644", type: "blob", sha: blob.sha }],
-    });
+    const count = Math.max(1, Math.ceil(size / chunkBytes));
+    const tree = [];
+    for (let i = 0; i < count; i++) {
+      const start = i * chunkBytes, end = Math.min(size, start + chunkBytes);
+      onProgress(start, size, i + 1, count);
+      const blob = await this.request("POST", "/git/blobs", { content: await readPart(start, end), encoding: "base64" });
+      const partName = count === 1 ? name : `${name}.part${String(i + 1).padStart(4, "0")}`;
+      tree.push({ path: `video/${partName}`, mode: "100644", type: "blob", sha: blob.sha });
+    }
+    onProgress(size, size, count, count);
+    const t = await this.request("POST", "/git/trees", { tree });
     const commit = await this.request("POST", "/git/commits", {
-      message: `Upload ${name} for reels`, tree: tree.sha, parents: [],
+      message: `Upload ${name} for reels (${count} part${count === 1 ? "" : "s"})`, tree: t.sha, parents: [],
     });
     await this.request("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: commit.sha });
-    const url = `https://raw.githubusercontent.com/${this.owner}/${this.repo}/${branch}/video/${encodeURIComponent(name)}`;
-    return { branch, url, name };
+    return { branch, name, parts: count, video: `branch:${branch}/${name}` };
+  }
+
+  /** One-piece upload of an already base64-encoded video (kept for scripts). */
+  async uploadVideo(base64, fileName, requestId) {
+    const bytes = Math.floor(base64.length * 3 / 4);
+    return this.uploadVideoParts({ fileName, size: bytes, requestId, chunkBytes: Infinity,
+                                   readPart: async () => base64 });
   }
 
   /** Starts the Make reels workflow. options values are strings or numbers. */

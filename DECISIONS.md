@@ -26,6 +26,7 @@ Choices made while building stage 1, so they can be revisited.
 | Whisper runs in int8 on CPU | Faster and lighter on GitHub's CPU-only computers | |
 | A test run on GitHub with espeak-ng speech in English and Russian | My cloud computer can't download Whisper, but GitHub's can; this is the first real-speech test | |
 | Upload page on GitHub Pages (docs/), no server | Free, runs in your browser, uses your own narrow token | |
-| Page uploads through the Git API to a temporary `upload-<id>` branch, max 90 MB | GitHub's release upload server refuses requests from web pages; the branch is removed after the run so the repository doesn't grow | Big files: release + link |
+| Page uploads through the Git API to a temporary `upload-<id>` branch, in 24 MB parts, up to 2 GB | GitHub's release upload server refuses requests from web pages, and one Git blob is capped at 100 MB; the workflow joins the parts and removes the branch afterwards | |
 | Every run publishes its reels as a pre-release named after the video | Easier to find than Artifacts, and the page lists them | |
 | Browser test on every page change (page-test.yml) | Proves upload, run and results in a real browser against the real API; deletes its own test release | |
+| No YouTube links | YouTube's terms forbid downloading without permission, and YouTube often blocks server downloads; the site says so instead of failing | You get permission or use your own files |

@@ -20,7 +20,7 @@ One-time setup:
 1. **Turn on the page:** in this repository, open **Settings > Pages**. Under **Build and deployment**, set **Source** to **Deploy from a branch**, pick branch **main** and folder **/docs**, and press **Save**. The page is live a minute or two later.
 2. **Make a token:** open [GitHub's page for a new fine-grained token](https://github.com/settings/personal-access-tokens/new). Name it `reelcut page`, choose an expiry, set **Repository access** to **Only select repositories > reelcut**, and under **Permissions** add **Actions** and **Contents**, both **Read and write**. Press **Generate token** and paste it into the page.
 
-The token stays in your browser and only goes to GitHub. Never paste it anywhere else. The page takes files up to 90 MB; for bigger ones it explains how to upload to a release and paste the link.
+The token stays in your browser and only goes to GitHub. Never paste it anywhere else. The page takes video files up to 2 GB (big files are sent in parts; keep the page open until the upload step is done). It also takes a link to a video file. YouTube links can't be used, because YouTube doesn't allow downloading.
 
 ## Run it on GitHub (nothing to install)
 

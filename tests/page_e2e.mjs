@@ -45,7 +45,8 @@ async function shot(name, opts = {}) {
 
 let tag = null;
 try {
-  await page.goto(`http://localhost:8123/?repo=${repo}`);
+  // chunk=1: send the test video in 1 MB parts, so joining parts is tested too.
+  await page.goto(`http://localhost:8123/?repo=${repo}&chunk=1`);
   await shot("home");
   await page.click("#conn");
   await page.waitForSelector("#setup:not(.hidden)");
@@ -61,7 +62,7 @@ try {
   await page.click("#go");
   await page.waitForFunction(() => location.hash.startsWith("#/job/"));
   await page.waitForSelector('#steps li[data-step="upload"].done', { timeout: 120000 });
-  log("uploaded");
+  log("uploaded in parts");
   await page.waitForSelector('#steps li[data-step="run"].active', { timeout: 300000 });
   await shot("progress");
   log("running");
