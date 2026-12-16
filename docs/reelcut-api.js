@@ -168,9 +168,14 @@ export function parseRelease(rel) {
     try { clips = JSON.parse(decodeBase64Utf8(m[1].replace(/\s+/g, ""))); } catch { clips = []; }
   }
   const files = (rel.assets || []).map((a) => ({ name: a.name, url: a.browser_download_url, size: a.size }));
+  let title = (rel.name || rel.tag_name || "").replace(/^Reels:?\s*/, "").replace(/_/g, " ").trim();
+  if (!title || /^(run-)?[\d-]+[a-z0-9-]*$/i.test(title)) {
+    // No video name recorded: use the opening words of the first reel instead.
+    const first = clips[0] && clips[0].title;
+    title = first ? first.split(/\s+/).slice(0, 6).join(" ").replace(/[,.…]+$/, "") + "…" : "Reels";
+  }
   return {
-    tag: rel.tag_name, created: rel.created_at, pageUrl: rel.html_url,
-    title: (rel.name || rel.tag_name || "").replace(/^Reels:?\s*/, "").replace(/_/g, " ").trim() || "Reels",
+    tag: rel.tag_name, created: rel.created_at, pageUrl: rel.html_url, title,
     clips, files,
     reels: files.filter((f) => f.name.toLowerCase().endsWith(".mp4")).map((f) => ({
       ...f, info: clips.find((c) => c.file === f.name) || null,

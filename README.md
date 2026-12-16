@@ -9,9 +9,11 @@ long video  ->  transcript with word timings  ->  pick clips that keep a whole t
             ->  cut  ->  follow the face into 9:16  ->  burn in captions  ->  even out loudness
 ```
 
-## Upload page (easiest)
+## The website (easiest)
 
-**https://hashimhalmi.github.io/reelcut/**: pick a video, choose options, press **Make reels**, and the reels appear on the page when they're ready, usually a few minutes later. You can close the page while it works; your reels are listed when you come back.
+**https://hashimhalmi.github.io/reelcut/**: drop in a video, choose how many reels, their length and the caption style, and press **Make reels**. The page shows the progress, then plays every reel right there with **Download** buttons. **My reels** keeps everything you've made. You can close the page while it works.
+
+If your video already has captions burned in, choose **My video already has captions** so reelcut doesn't add a second set. A video no longer than the longest reel is kept whole.
 
 One-time setup:
 

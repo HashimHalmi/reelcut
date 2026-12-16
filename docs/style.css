@@ -22,7 +22,7 @@ code { background: var(--panel2); padding: 1px 6px; border-radius: 6px; font-siz
   position: relative; }
 .logo::after { content: ""; position: absolute; left: 8px; top: 5px; width: 10px; height: 16px; border-radius: 2px; background: #fff; }
 .links { display: flex; align-items: center; gap: 18px; }
-.links a { text-decoration: none; color: var(--muted); font-weight: 600; }
+.links a { text-decoration: none; color: var(--muted); font-weight: 600; white-space: nowrap; }
 .links a.on { color: var(--text); }
 .chip { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 99px;
   padding: 7px 14px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
@@ -66,8 +66,10 @@ button.primary, a.button { display: inline-block; width: 100%; margin-top: 16px;
   cursor: pointer; text-align: center; text-decoration: none; box-shadow: 0 8px 24px rgba(255,90,95,.3); }
 a.button { width: auto; margin: 0; padding: 11px 18px; font-size: 15px; }
 button.primary:disabled { opacity: .55; cursor: default; }
-button.ghost { background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 10px;
-  padding: 9px 12px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-block; }
+.ghost { background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 10px;
+  padding: 9px 12px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-block;
+  text-align: center; }
+.ghost:hover { border-color: #3a3f4d; }
 
 .how { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 40px; }
 .how div { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
@@ -142,5 +144,8 @@ button.ghost { background: var(--panel2); border: 1px solid var(--line); color: 
   .hero { grid-template-columns: 1fr; gap: 24px; padding-top: 10px; }
   .how { grid-template-columns: 1fr; }
   .links { gap: 12px; }
+  .top { padding: 14px 16px; }
+  .links a[data-nav="home"] { display: none; }
+  .chip { padding: 6px 10px; font-size: 13px; }
   .set-head { flex-direction: column; align-items: flex-start; }
 }
