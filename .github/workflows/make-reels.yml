@@ -61,7 +61,8 @@ jobs:
       LANGUAGE: ${{ inputs.language || 'auto' }}
       MODEL: ${{ inputs.model || 'small' }}
       CAPTION_STYLE: ${{ inputs.caption_style || 'normal' }}
-      REQUEST_ID: ${{ inputs.request_id }}
+      # Every run publishes its reels as a release; the upload page passes its own id.
+      REQUEST_ID: ${{ inputs.request_id || format('run-{0}', github.run_id) }}
       CLEANUP_BRANCH: ${{ inputs.cleanup_branch }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -112,8 +113,8 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
-      - name: Publish the reels for the upload page
-        if: success() && env.REQUEST_ID != '' && steps.find.outputs.count != '0'
+      - name: Publish the reels (Releases on the repository page)
+        if: success() && steps.find.outputs.count != '0'
         run: bash .github/scripts/publish_reels.sh
 
       - name: Remove the temporary upload branch

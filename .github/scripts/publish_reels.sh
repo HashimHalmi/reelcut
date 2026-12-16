@@ -6,6 +6,9 @@ if ! [[ "$REQUEST_ID" =~ ^[A-Za-z0-9-]+$ ]]; then
   echo "::error::request_id may only contain letters, digits and dashes"; exit 1
 fi
 tag="reels-$REQUEST_ID"
+# Title: the video's name, so the Releases list says what each set is.
+names=$(for d in reels/*/; do basename "$d"; done | paste -sd, - | sed 's/,/, /g')
+title="Reels: ${names:-$REQUEST_ID}"
 python .github/scripts/summary.py reels > notes.md
 python - >> notes.md <<'PY'
 import base64, glob, json
@@ -19,5 +22,5 @@ shopt -s nullglob
 files=(reels/*/*.mp4 reels/*/*.srt reels/*/clips.json)
 if [ ${#files[@]} -eq 0 ]; then echo "::error::No reels to publish"; exit 1; fi
 gh release create "$tag" "${files[@]}" --prerelease --target "$GITHUB_SHA" \
-  --title "Reels $REQUEST_ID" --notes-file notes.md
+  --title "${title:0:120}" --notes-file notes.md
 echo "Published ${#files[@]} files as release $tag"

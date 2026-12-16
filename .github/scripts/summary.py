@@ -22,6 +22,6 @@ for name in sorted(os.listdir(root)) if os.path.isdir(root) else []:
         print(f"| {c['file']} | {start} | {c['duration']:.0f}s | {c['score']} | {title} |")
     print()
 if found:
-    print("Download them from **Artifacts** at the bottom of this page (the file called **reels**).")
+    print("Download them from **Releases** on the repository's main page, or from **Artifacts** at the bottom of this page.")
 else:
     print("No reels were made. Open the **Make reels** step above to see why.")
