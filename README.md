@@ -116,6 +116,8 @@ To try different picks or caption styles, run again with the same `-o` folder: t
 
 **Framing.** The engine finds camera cuts, finds the face in each shot, and holds one steady 9:16 crop per shot centred on the face it saw most. The crop switches exactly on the camera cuts, so it never jitters. A video that's already vertical is left as it is.
 
+**Split screen (two people side by side).** The reel shows whoever is talking. reelcut watches each person's mouth and, when that's unclear, compares voices. It switches on the first word of a new speaker's turn, ignores "yeah", "mm-hm" and short laughs, and stays put when both talk at once, so the picture doesn't flicker. Turn it off with `--no-speakers`.
+
 **Sound.** Every reel is normalised to -14 LUFS, a common loudness target for short-video apps.
 
 ## Tests
@@ -132,7 +134,7 @@ The smoke test uses a synthetic video (NASA's public-domain astronaut portrait, 
 
 - **Tested with computer-made speech, not yet a human recording.** On GitHub, a test speaks English and Russian scripts with a speech synthesiser and runs the whole engine, Whisper included. It detects both languages and gets nearly every word right. A real podcast is the next test.
 - **Picks use simple rules, not AI judgement.** They reliably keep whole sentences, but they can't tell a funny story from a dull one. An AI picker (Gemini, free tier) is the next step.
-- **Two people in one wide shot:** the crop holds on the face seen most often in that shot. It doesn't yet switch to whoever is talking.
+- **Two people in one wide shot** (not a split screen): the crop holds on the face seen most often in that shot. Speaker switching works for side-by-side split screens only.
 - **Speed:** on GitHub's free computers, 2 minutes of speech took about 20 seconds to transcribe, and each reel takes 10 to 20 seconds to render. That suggests roughly 10 to 15 minutes for a one-hour video, though real recordings may be slower. GitHub stops a run after 6 hours.
 
 ## Roadmap

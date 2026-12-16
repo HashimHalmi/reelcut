@@ -19,6 +19,7 @@ The result is a list of (time, panel) steps; reframe.py turns it into a crop.
 from __future__ import annotations
 
 import re
+import subprocess
 from dataclasses import dataclass, field
 
 import cv2
@@ -186,44 +187,127 @@ def phrases_from_words(words: list[dict], gap: float = 0.45) -> list[Phrase]:
     return out
 
 
+def _mel_filters(sr: int = 16000, n_fft: int = 512, bands: int = 40,
+                 fmin: float = 80.0, fmax: float = 7600.0) -> np.ndarray:
+    mel = lambda f: 2595 * np.log10(1 + f / 700)
+    inv = lambda m: 700 * (10 ** (m / 2595) - 1)
+    pts = inv(np.linspace(mel(fmin), mel(fmax), bands + 2))
+    bins = np.floor((n_fft + 1) * pts / sr).astype(int)
+    fb = np.zeros((bands, n_fft // 2 + 1))
+    for i in range(bands):
+        a, b, c = bins[i], bins[i + 1], bins[i + 2]
+        fb[i, a:b] = (np.arange(a, b) - a) / max(b - a, 1)
+        fb[i, b:c] = (c - np.arange(b, c)) / max(c - b, 1)
+    return fb
+
+
+def voice_features(video: str, start: float, end: float):
+    """Times (10 ms steps), cepstra and loudness of the clip's sound, for telling voices apart.
+    None if the sound can't be read."""
+    try:
+        raw = subprocess.run(
+            ["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", video,
+             "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"],
+            capture_output=True, check=True, timeout=600).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    x = np.frombuffer(raw, np.int16).astype(np.float32) / 32768.0
+    hop, win = 160, 400
+    n = (len(x) - win) // hop
+    if n < 50:
+        return None
+    frames = np.lib.stride_tricks.as_strided(x, (n, win), (x.strides[0] * hop, x.strides[0])) * np.hamming(win)
+    logmel = np.log(np.abs(np.fft.rfft(frames, 512)) ** 2 @ _mel_filters().T + 1e-8)
+    k = np.arange(40)
+    dct = np.cos(np.pi / 40 * (k[:, None] + 0.5) * np.arange(1, 20)[None, :])
+    return np.arange(n) * 0.01, logmel @ dct, logmel.mean(axis=1)
+
+
+def _voice_vector(voice, a: float, b: float):
+    t, cep, loud = voice
+    m = (t >= a) & (t <= b)
+    if m.sum() < 25:
+        return None
+    keep = loud[m] > np.percentile(loud[m], 40)  # the voiced, louder part
+    return cep[m][keep].mean(axis=0)
+
+
 def label_phrases(phrases: list[Phrase], times: np.ndarray, activity: np.ndarray,
-                  margin: float = 0.25) -> None:
-    """Gives each phrase the panel whose mouth moved clearly more while it was said."""
+                  voice=None, margin: float = 0.15, sure: float = 0.3) -> None:
+    """Gives each phrase the panel of whoever said it.
+
+    Mouths first: the panel whose mouth moved more while the phrase was said. A listener who
+    smiles or nods moves too, so the voice breaks ties: phrases the mouths are sure about teach
+    what each person sounds like, and every phrase is then also compared with both voices."""
     if len(times) == 0:
         return
+    mouth = []
     for ph in phrases:
-        # Split long phrases into ~1.5 s pieces so a change of speaker without a pause
-        # still shows up; the phrase keeps the label of its first clear piece.
         mask = (times >= ph.start - 0.1) & (times <= ph.end + 0.1)
         if mask.sum() < 2:
+            mouth.append(None)
             continue
         m = activity[mask].mean(axis=0)
-        diff = float(m[0] - m[1])
-        if abs(diff) >= margin:
-            ph.panel = 0 if diff > 0 else 1
-            ph.confidence = abs(diff)
+        d = float(m[0] - m[1])
+        # One mouth still and the other moving counts even when both are small.
+        if max(m) > 0.08 and min(m) < 0.2 * max(m):
+            d = max(abs(d), sure) * (1 if d > 0 else -1)
+        mouth.append(d)
+
+    voice_score = [0.0] * len(phrases)
+    if voice is not None:
+        vecs = [_voice_vector(voice, p.start, p.end) for p in phrases]
+        known = {0: [], 1: []}
+        for d, v, p in zip(mouth, vecs, phrases):
+            if d is not None and v is not None and abs(d) >= sure and p.duration >= 0.8:
+                known[0 if d > 0 else 1].append(v)
+        if len(known[0]) >= 2 and len(known[1]) >= 2:
+            spread = voice[1].std(axis=0) + 1e-6
+            centre = [np.mean(known[k], axis=0) for k in (0, 1)]
+
+            def sounds_left(v):  # > 0 sounds like the left one, < 0 like the right one
+                dl = float(np.linalg.norm((v - centre[0]) / spread))
+                dr = float(np.linalg.norm((v - centre[1]) / spread))
+                return (dr - dl) / (dr + dl + 1e-6)
+
+            # Use the voices only if they really sound different: the phrases the mouths
+            # are sure about must mostly sound like their own speaker.
+            checks = [sounds_left(v) > 0 for v in known[0]] + [sounds_left(v) < 0 for v in known[1]]
+            if sum(checks) >= 0.8 * len(checks):
+                for i, v in enumerate(vecs):
+                    if v is not None:
+                        voice_score[i] = sounds_left(v)
+
+    for ph, d, v in zip(phrases, mouth, voice_score):
+        if d is None and v == 0.0:
+            continue
+        # A clear mouth decides; the voice only settles the unclear ones.
+        score = d if d is not None and abs(d) >= sure else (d or 0.0) + v
+        if abs(score) >= margin:
+            ph.panel = 0 if score > 0 else 1
+            ph.confidence = abs(score)
 
 
 def split_long_phrases(phrases: list[Phrase], max_len: float = 3.0) -> list[Phrase]:
-    """Long phrases are cut at word boundaries so a speaker change without a pause is caught."""
+    """Cuts phrases at sentence ends and into pieces of at most ~max_len seconds, so a change of
+    speaker without a pause ("...really hard. Yes, that is...") is caught."""
     out = []
     for ph in phrases:
-        if ph.duration <= max_len:
-            out.append(ph)
-            continue
         cur: list = []
         for w in ph.words:
             cur.append(w)
-            if cur[-1]["end"] - cur[0]["start"] >= max_len * 0.6:
-                out.append(Phrase(cur[0]["start"], cur[-1]["end"], cur))
-                cur = []
+            sentence_end = w["word"].rstrip().endswith((".", "?", "!", "…"))
+            if sentence_end or cur[-1]["end"] - cur[0]["start"] >= max_len * 0.6:
+                if ph.duration > max_len or sentence_end:
+                    out.append(Phrase(cur[0]["start"], cur[-1]["end"], cur))
+                    cur = []
         if cur:
             out.append(Phrase(cur[0]["start"], cur[-1]["end"], cur))
     return out
 
 
 def speaker_steps(phrases: list[Phrase], clip_len: float, min_phrase: float = 1.0,
-                  min_hold: float = 1.2) -> list[tuple[float, int]]:
+                  min_hold: float = 1.2, min_turn: float = 1.5) -> list[tuple[float, int]]:
     """(time, panel) steps. Switches only on real phrases from the other panel."""
     confident = [p for p in phrases if p.panel is not None and not p.is_backchannel and p.duration >= min_phrase]
     if not confident:
@@ -233,12 +317,27 @@ def speaker_steps(phrases: list[Phrase], clip_len: float, min_phrase: float = 1.
     current = confident[0].panel
     steps = [(0.0, current)]
     last_switch = 0.0
-    for p in phrases:
+    for i, p in enumerate(phrases):
         if p.panel is None or p.panel == current:
             continue
         if p.is_backchannel or p.duration < min_phrase:
             continue  # "yeah", "mm-hm", short laughs: stay
-        t = max(0.0, p.start - 0.1)
+        # Start the shot where this person started talking: "No, no, | not at all..." or
+        # "Exactly, | I know you guys love it" switch on the first word, not the second phrase.
+        j = i
+        while (j > 0 and phrases[j - 1].panel == p.panel and phrases[j - 1].confidence >= 0.3
+               and phrases[j].start - phrases[j - 1].end < 1.0
+               and phrases[j - 1].start - 0.1 - last_switch >= min_hold):
+            j -= 1
+        # A short line said over the other person, who then carries on, is talking at once:
+        # stay on whoever was showing.
+        k = i
+        while k + 1 < len(phrases) and phrases[k + 1].panel in (None, p.panel):
+            k += 1
+        turn_end = phrases[k].end if k + 1 < len(phrases) else clip_len
+        if turn_end - phrases[j].start < min_turn:
+            continue
+        t = max(0.0, phrases[j].start - 0.1)
         if t - last_switch < min_hold:
             continue  # no flicker
         current = p.panel
@@ -263,7 +362,7 @@ def plan_speakers(video: str, start: float, end: float, width: int, height: int,
         return None
     times, activity = mouth_activity(video, start, end, panels, height)
     phrases = split_long_phrases(phrases_from_words(words))
-    label_phrases(phrases, times, activity)
+    label_phrases(phrases, times, activity, voice_features(video, start, end))
     steps = speaker_steps(phrases, end - start)
     if not steps:
         return None

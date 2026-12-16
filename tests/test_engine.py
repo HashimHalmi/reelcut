@@ -163,6 +163,27 @@ def test_speaker_switching_rules():
     ]
     assert speaker_steps(phrases, 25.0) == [(0.0, 0), (9.4, 1), (15.9, 0)]
 
+    # The shot starts on the first word of the new turn ("Exactly, | I know you love it"),
+    # and a short line said over the other person, who carries on, changes nothing.
+    phrases = [
+        ph(0.0, 6.0, 1),
+        ph(6.3, 6.9, 0, "exactly"),
+        ph(7.0, 10.0, 0),
+        ph(10.5, 14.0, 0),
+        ph(14.2, 15.3, 1, "i think it is"),  # 1.1 s over the other person: stay
+        ph(15.4, 19.0, 0),
+    ]
+    assert speaker_steps(phrases, 20.0) == [(0.0, 1), (6.2, 0)]
+
+
+def test_split_long_phrases_at_sentence_ends():
+    from reelcut.speakers import Phrase, split_long_phrases
+
+    words = [{"word": w, "start": i * 0.4, "end": i * 0.4 + 0.3}
+             for i, w in enumerate("that really hard. Yes, that is more".split())]
+    out = split_long_phrases([Phrase(0.0, words[-1]["end"], words)])
+    assert [" ".join(w["word"] for w in p.words) for p in out] == ["that really hard.", "Yes, that is more"]
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

@@ -30,3 +30,5 @@ Choices made while building stage 1, so they can be revisited.
 | Every run publishes its reels as a pre-release named after the video | Easier to find than Artifacts, and the page lists them | |
 | Browser test on every page change (page-test.yml) | Proves upload, run and results in a real browser against the real API; deletes its own test release | |
 | No YouTube links | YouTube's terms forbid downloading without permission, and YouTube often blocks server downloads; the site says so instead of failing | You get permission or use your own files |
+| Split screen: follow the speaker from mouth movement, with voice as tie-breaker | The two halves share one sound track, so sound alone can't say who talks; a listener smiling or nodding moves too, so the voice settles unclear lines | Switches on the first word of a turn of 1.5 s or more; short lines over the other person don't switch |
+| Redo a run with `release:<tag>` | Reuses the kept video and transcript, so a redo skips uploading and transcribing | |

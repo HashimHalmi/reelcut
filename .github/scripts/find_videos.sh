@@ -16,6 +16,24 @@ if [ "$EVENT" = "workflow_dispatch" ]; then
       curl -fsSL --retry 3 -o "work/$name" -- "${VIDEO_INPUT}"
       echo "work/$name" >> work/videos.txt
       ;;
+    release:*)
+      # Redo the reels of an earlier run: its kept copy of the video and its transcript.
+      tag="${VIDEO_INPUT#release:}"
+      if ! [[ "$tag" =~ ^reels-[A-Za-z0-9-]+$ ]]; then
+        echo "::error::Not a valid earlier run: ${VIDEO_INPUT}"; exit 1
+      fi
+      title=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/$tag" --jq .name)
+      name=$(printf '%s' "${title#Reels: }" | tr -c 'A-Za-z0-9_-' '_' | tr -s '_' | sed 's/^_//; s/_$//')
+      [ -n "$name" ] || name="video"
+      echo "Fetching the video kept by the earlier run $tag ($title)"
+      gh release download "$tag" --pattern 'source.*' --dir work/redo
+      gh release download "$tag" --pattern 'transcript.json' --dir work/redo || true
+      src=$(ls work/redo/source.* 2>/dev/null | head -1)
+      if [ -z "$src" ]; then echo "::error::The run $tag kept no copy of its video"; exit 1; fi
+      mv "$src" "work/$name.${src##*.}"
+      [ -f work/redo/transcript.json ] && mv work/redo/transcript.json "work/$name.transcript.json"
+      echo "work/$name.${src##*.}" >> work/videos.txt
+      ;;
     branch:*)
       # Uploaded by the website to a temporary branch, possibly in parts.
       spec="${VIDEO_INPUT#branch:}"; branch="${spec%%/*}"; name="${spec#*/}"

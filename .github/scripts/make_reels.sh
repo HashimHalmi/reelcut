@@ -11,6 +11,10 @@ while IFS= read -r video; do
   [ -n "$video" ] || continue
   name=$(basename "${video%.*}" | tr -c 'A-Za-z0-9_\n-' '_' | tr -s '_' | sed 's/^_//; s/_$//')
   echo "::group::$video"
+  # A transcript kept from an earlier run is reused, so a redo skips transcribing.
+  if [ -f "${video%.*}.transcript.json" ]; then
+    mkdir -p "reels/$name" && cp "${video%.*}.transcript.json" "reels/$name/transcript.json"
+  fi
   python -m reelcut "$video" -o "reels/$name" -n "${CLIPS:-3}" \
     --min "${MIN_SECONDS:-20}" --max "${MAX_SECONDS:-60}" \
     --language "${LANGUAGE:-auto}" --model "${MODEL:-small}" "${extra[@]}" \

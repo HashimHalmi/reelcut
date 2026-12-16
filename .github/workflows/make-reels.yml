@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       video:
-        description: "Video: a file in this repo (input/my_talk.mp4) or a direct download link"
+        description: "Video: a file in this repo (input/my_talk.mp4), a direct download link, or release:reels-… to redo an earlier run"
         required: true
       clips:
         description: "How many reels"
