@@ -1,4 +1,4 @@
-import { CHUNK_BYTES, MAX_UPLOAD_BYTES, ReelcutAPI, makeRequestId } from "./reelcut-api.js?v=20261216b";
+import { CHUNK_BYTES, MAX_UPLOAD_BYTES, ReelcutAPI, makeRequestId } from "./reelcut-api.js?v=20261216c";
 
 // ---------- repository and storage ----------
 const DEFAULT = { owner: "HashimHalmi", repo: "reelcut" };
@@ -56,8 +56,17 @@ function showConnected(on) {
   c.title = on ? "Click to disconnect" : "";
 }
 
+let retryTarget = null; // { id, step } of the job step a retry belongs to
+function onRetry(seconds, attempt, max, reason) {
+  if (!retryTarget) return;
+  const text = reason === "slow down"
+    ? `GitHub asked to slow down. Carrying on in ${seconds} s…`
+    : `The connection to GitHub dropped. Trying again in ${seconds} s (${attempt} of ${max - 1})…`;
+  setStep(retryTarget.id, retryTarget.step, "active", text);
+}
+
 async function connect(token, remember) {
-  const candidate = new ReelcutAPI({ ...REPO, token });
+  const candidate = new ReelcutAPI({ ...REPO, token, onRetry });
   await candidate.checkAccess();
   api = candidate;
   localStorage.removeItem(TOKEN_KEY);
@@ -182,6 +191,7 @@ async function runJob(id, file, link, opts) {
     let video = link, branch = "";
     if (file) {
       window.addEventListener("beforeunload", guard);
+      retryTarget = { id, step: "upload" };
       const up = await api.uploadVideoParts({
         fileName: file.name, size: file.size, requestId: id, chunkBytes: CHUNK,
         readPart: (start, end) => readAsBase64(file.slice(start, end)),
@@ -198,12 +208,15 @@ async function runJob(id, file, link, opts) {
     }
     setStep(id, "upload", "done", file ? "Uploaded" : "Using your link");
     setStep(id, "start", "active", "Starting the run on GitHub");
+    retryTarget = { id, step: "start" };
     await api.startRun({ ...opts, video, requestId: id, cleanupBranch: branch });
+    retryTarget = null;
     jobs.put(id, { name: live[id].name, started: live[id].started });
     await follow(id);
   } catch (e) {
     fail(id, e.message);
   } finally {
+    retryTarget = null;
     window.removeEventListener("beforeunload", guard);
   }
 }

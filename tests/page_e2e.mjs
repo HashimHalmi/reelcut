@@ -45,8 +45,9 @@ async function shot(name, opts = {}) {
 
 let tag = null;
 try {
-  // chunk=1: send the test video in 1 MB parts, so joining parts is tested too.
-  await page.goto(`http://localhost:8123/?repo=${repo}&chunk=1`);
+  // CHUNK_MB: optional smaller parts; by default the site's own part size is used.
+  const chunk = process.env.CHUNK_MB ? `&chunk=${process.env.CHUNK_MB}` : "";
+  await page.goto(`http://localhost:8123/?repo=${repo}${chunk}`);
   await shot("home");
   await page.click("#conn");
   await page.waitForSelector("#setup:not(.hidden)");
@@ -61,8 +62,16 @@ try {
   await page.selectOption("#length", "20-60");
   await page.click("#go");
   await page.waitForFunction(() => location.hash.startsWith("#/job/"));
-  await page.waitForSelector('#steps li[data-step="upload"].done', { timeout: 120000 });
-  log("uploaded in parts");
+  const t0 = Date.now();
+  let lastText = "";
+  while (!(await page.$('#steps li[data-step="upload"].done'))) {
+    if (await page.$("#job-spinner.failed")) throw new Error("upload failed: " + (await page.textContent("#job-log")));
+    const text = await page.textContent('#steps li[data-step="upload"] span');
+    if (text !== lastText) { log("upload:", text); lastText = text; }
+    if (Date.now() - t0 > 20 * 60000) throw new Error("upload took over 20 minutes");
+    await page.waitForTimeout(1000);
+  }
+  log(`uploaded in ${Math.round((Date.now() - t0) / 1000)} s`);
   await page.waitForSelector('#steps li[data-step="run"].active', { timeout: 300000 });
   await shot("progress");
   log("running");

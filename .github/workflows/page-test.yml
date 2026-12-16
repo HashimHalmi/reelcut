@@ -34,8 +34,14 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends ffmpeg espeak-ng
       - run: pip install -r requirements.txt -r requirements-dev.txt
-      - name: Make a spoken test video
-        run: python tests/speech_test.py --video-only "$RUNNER_TEMP/spoken_test.mp4"
+      - name: Make a spoken test video of about 130 MB
+        run: |
+          python tests/speech_test.py --video-only "$RUNNER_TEMP/spoken.mp4"
+          # Re-encode at a high bitrate so the upload is as big as a real long video.
+          ffmpeg -v error -y -i "$RUNNER_TEMP/spoken.mp4" -c:v libx264 -preset ultrafast \
+            -b:v 9M -minrate 9M -maxrate 9M -bufsize 18M -x264-params nal-hrd=cbr -c:a copy \
+            "$RUNNER_TEMP/2740 - Long talk (test).mp4"
+          ls -la "$RUNNER_TEMP"/*.mp4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -48,7 +54,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          VIDEO: ${{ runner.temp }}/spoken_test.mp4
+          VIDEO: "${{ runner.temp }}/2740 - Long talk (test).mp4"
         run: node tests/page_e2e.mjs
       - uses: actions/upload-artifact@v4
         if: always()

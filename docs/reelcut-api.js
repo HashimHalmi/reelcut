@@ -8,7 +8,7 @@
 
 export const WORKFLOW_FILE = "make-reels.yml";
 export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
-export const CHUNK_BYTES = 24 * 1024 * 1024; // each part well under the Git blob API's 100 MB limit
+export const CHUNK_BYTES = 8 * 1024 * 1024; // small parts: each request is short, and a failed one costs little
 
 export function makeRequestId(now = new Date()) {
   const pad = (n) => String(n).padStart(2, "0");
@@ -43,7 +43,9 @@ export class GitHubError extends Error {
 }
 
 export class ReelcutAPI {
-  constructor({ owner, repo, token, fetchImpl }) {
+  constructor({ owner, repo, token, fetchImpl, onRetry, sleep }) {
+    this.onRetry = onRetry || (() => {});   // onRetry(secondsToWait, attempt, maxAttempts, reason)
+    this.sleep = sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.owner = owner;
     this.repo = repo;
     this.token = token;
@@ -54,27 +56,42 @@ export class ReelcutAPI {
     return `https://api.github.com/repos/${this.owner}/${this.repo}`;
   }
 
-  async request(method, path, body, attempt = 0) {
-    const res = await this.fetch(path.startsWith("http") ? path : this.base + path, {
-      method,
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${this.token}`,
-        "X-GitHub-Api-Version": "2022-11-28",
-        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-      },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+  async request(method, path, body, attempt = 0, { retries = true } = {}) {
+    const MAX = retries ? 7 : 1;
+    const retry = async (seconds, reason) => {
+      this.onRetry(seconds, attempt + 1, MAX, reason);
+      await this.sleep(seconds * 1000);
+      return this.request(method, path, body, attempt + 1, { retries });
+    };
+    const backoff = [5, 15, 30, 60, 90, 120][Math.min(attempt, 5)];
+    let res;
+    try {
+      res = await this.fetch(path.startsWith("http") ? path : this.base + path, {
+        method,
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${this.token}`,
+          "X-GitHub-Api-Version": "2022-11-28",
+          ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+    } catch (e) {
+      // The connection dropped, or GitHub refused without a readable answer
+      // (it does that when it asks callers to slow down). Wait and try again.
+      if (attempt + 1 < MAX) return retry(backoff, "connection");
+      throw new GitHubError(0, retries
+        ? "Lost the connection to GitHub several times in a row. Check your internet and try again."
+        : "Lost the connection to GitHub.");
+    }
     if (res.status === 204) return null;
     const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = { message: text }; }
-    // GitHub slows down big uploads now and then ("secondary rate limit"): wait and retry.
     const limited = res.status === 429 || (res.status === 403 && /rate limit/i.test((data && data.message) || ""));
-    if (limited && attempt < 4) {
-      const after = Number(res.headers && res.headers.get && res.headers.get("retry-after")) || 30 * (attempt + 1);
-      await new Promise((r) => setTimeout(r, Math.min(after, 120) * 1000));
-      return this.request(method, path, body, attempt + 1);
+    if ((limited || res.status >= 500) && attempt + 1 < MAX) {
+      const after = Number(res.headers && res.headers.get && res.headers.get("retry-after"));
+      return retry(limited ? Math.min(after || backoff * 2, 180) : backoff, limited ? "slow down" : "server");
     }
     if (!res.ok) {
       const msg = (data && data.message) || res.statusText;
@@ -121,7 +138,12 @@ export class ReelcutAPI {
     const commit = await this.request("POST", "/git/commits", {
       message: `Upload ${name} for reels (${count} part${count === 1 ? "" : "s"})`, tree: t.sha, parents: [],
     });
-    await this.request("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: commit.sha });
+    try {
+      await this.request("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: commit.sha });
+    } catch (e) {
+      // A retried request can find the branch already made by the first try.
+      if (!(e.status === 422 && /already exists/i.test(e.message))) throw e;
+    }
     return { branch, name, parts: count, video: `branch:${branch}/${name}` };
   }
 
@@ -132,18 +154,31 @@ export class ReelcutAPI {
                                    readPart: async () => base64 });
   }
 
-  /** Starts the Make reels workflow. options values are strings or numbers. */
+  /** Starts the Make reels workflow. Never starts it twice for one request id. */
   async startRun({ video, requestId, cleanupBranch = "", clips = 3, minSeconds = 20,
                    maxSeconds = 60, language = "auto", model = "small", captionStyle = "normal",
                    ref = "main" }) {
-    await this.request("POST", `/actions/workflows/${WORKFLOW_FILE}/dispatches`, {
+    const payload = {
       ref,
       inputs: {
         video, request_id: requestId, cleanup_branch: cleanupBranch,
         clips: String(clips), min_seconds: String(minSeconds), max_seconds: String(maxSeconds),
         language, model, caption_style: captionStyle,
       },
-    });
+    };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.request("POST", `/actions/workflows/${WORKFLOW_FILE}/dispatches`, payload, 0, { retries: false });
+        return;
+      } catch (e) {
+        const transient = e.status === 0 || e.status === 429 || e.status >= 500;
+        if (!transient || attempt >= 4) throw e;
+        const wait = [10, 20, 40, 60][attempt];
+        this.onRetry(wait, attempt + 1, 5, "connection");
+        await this.sleep(wait * 1000);
+        if (await this.findRun(requestId)) return; // the first try did start it
+      }
+    }
   }
 
   /** The run started for requestId, or null if GitHub hasn't created it yet. */
