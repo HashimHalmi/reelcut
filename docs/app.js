@@ -3,6 +3,8 @@ import { MAX_UPLOAD_BYTES, ReelcutAPI, makeRequestId } from "./reelcut-api.js";
 // Which repository: taken from the Pages address (owner.github.io/repo/), else the default.
 const DEFAULT = { owner: "HashimHalmi", repo: "reelcut" };
 function detectRepo() {
+  const q = new URLSearchParams(location.search).get("repo");  // ?repo=owner/name (for testing)
+  if (q && /^[\w.-]+\/[\w.-]+$/.test(q)) { const [owner, repo] = q.split("/"); return { owner, repo }; }
   const host = location.hostname;
   const first = location.pathname.split("/").filter(Boolean)[0];
   if (host.endsWith(".github.io") && first) return { owner: host.split(".")[0], repo: first };

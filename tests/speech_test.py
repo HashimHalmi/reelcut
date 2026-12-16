@@ -53,6 +53,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="small")
     ap.add_argument("--keep", help="copy outputs to this folder")
+    ap.add_argument("--video-only", metavar="PATH",
+                    help="only write a spoken English test video to PATH, run nothing")
     args = ap.parse_args()
 
     import cv2
@@ -61,6 +63,17 @@ def main() -> None:
     tmp = tempfile.mkdtemp(prefix="reelcut_speech_")
     face_png = os.path.join(tmp, "face.png")
     cv2.imwrite(face_png, cv2.resize(cv2.cvtColor(data.astronaut(), cv2.COLOR_RGB2BGR), (900, 900)))
+
+    if args.video_only:
+        wav = os.path.join(tmp, "en.wav")
+        duration = speak("en", wav, tmp)
+        silent = os.path.join(tmp, "silent.mp4")
+        make_video(silent, round(duration + 0.5, 1), face_png)
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", silent, "-i", wav, "-map", "0:v",
+                        "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-shortest", args.video_only],
+                       check=True)
+        print(f"wrote {args.video_only} ({duration:.0f}s of speech)")
+        return
 
     failures = []
     for lang in ("en", "ru"):

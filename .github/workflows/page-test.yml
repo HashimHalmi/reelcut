@@ -1,0 +1,58 @@
+name: Upload page test
+
+# Opens the upload page in a real browser, uploads a spoken test video with
+# this workflow's own token, and waits for the reels. Cleans up after itself.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - ".github/workflows/make-reels.yml"
+      - ".github/workflows/page-test.yml"
+      - ".github/scripts/**"
+      - "tests/page_e2e.mjs"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency: page-test
+
+jobs:
+  page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends ffmpeg espeak-ng
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Make a spoken test video
+        run: python tests/speech_test.py --video-only "$RUNNER_TEMP/spoken_test.mp4"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install a browser
+        run: |
+          npm init -y >/dev/null
+          npm install --no-save playwright@1
+          npx playwright install --with-deps chromium
+      - name: Use the page in the browser
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VIDEO: ${{ runner.temp }}/spoken_test.mp4
+        run: node tests/page_e2e.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: page-screenshot
+          path: page-e2e.png
+          if-no-files-found: ignore
