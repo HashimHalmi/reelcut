@@ -72,3 +72,25 @@ jobs:
           path: speech-test-reels/
           retention-days: 7
           if-no-files-found: ignore
+
+  browser-access:
+    name: Upload page can reach GitHub from a browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check GitHub allows browser requests (CORS)
+        run: |
+          origin="https://${GITHUB_REPOSITORY_OWNER,,}.github.io"
+          fail=0
+          for url in \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases" \
+            "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/1/assets?name=test.mp4"; do
+            echo "== $url"
+            headers=$(curl -s -o /dev/null -D - -X OPTIONS "$url" \
+              -H "Origin: $origin" \
+              -H "Access-Control-Request-Method: POST" \
+              -H "Access-Control-Request-Headers: authorization,content-type")
+            echo "$headers" | grep -iE '^HTTP|^access-control' || true
+            echo "$headers" | grep -qi '^access-control-allow-origin' || { echo "::error::$url does not allow browser requests"; fail=1; }
+          done
+          exit $fail
