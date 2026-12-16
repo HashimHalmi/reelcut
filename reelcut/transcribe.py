@@ -15,6 +15,9 @@ import json
 import os
 import subprocess
 import tempfile
+import wave
+
+import numpy as np
 
 SUPPORTED_LANGUAGES = ("en", "ru")
 
@@ -28,6 +31,19 @@ def extract_audio(video_path: str, wav_path: str) -> None:
         ],
         check=True,
     )
+
+
+def read_wav(path: str) -> np.ndarray:
+    """16-bit PCM WAV to float32 samples in [-1, 1].
+
+    We read the file ourselves rather than with faster_whisper.decode_audio,
+    which breaks with PyAV 19 ("unexpected keyword argument 'metadata_errors'").
+    """
+    with wave.open(path, "rb") as w:
+        if w.getsampwidth() != 2 or w.getnchannels() != 1:
+            raise ValueError("expected 16-bit mono WAV")
+        frames = w.readframes(w.getnframes())
+    return np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
 
 
 def transcribe(
@@ -44,7 +60,7 @@ def transcribe(
     model_size: tiny, base, small, medium, large-v3 (bigger = slower, more accurate).
     compute_type: "auto" uses int8 on a CPU (fast, small) and float16 on a GPU.
     """
-    from faster_whisper import WhisperModel, decode_audio
+    from faster_whisper import WhisperModel
 
     if language not in ("auto",) + SUPPORTED_LANGUAGES:
         raise ValueError(f"language must be auto, en or ru (got {language!r})")
@@ -52,7 +68,7 @@ def transcribe(
     with tempfile.TemporaryDirectory() as tmp:
         wav = os.path.join(tmp, "audio.wav")
         extract_audio(video_path, wav)
-        audio = decode_audio(wav, sampling_rate=16000)
+        audio = read_wav(wav)
 
     duration = len(audio) / 16000.0
     if compute_type == "auto":

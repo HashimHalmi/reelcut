@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import types
+import wave
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -99,11 +100,18 @@ def test_transcribe_with_stand_in_model():
 
     fake = types.ModuleType("faster_whisper")
     fake.WhisperModel = FakeModel
-    fake.decode_audio = lambda path, sampling_rate=16000: [0.0] * 32000
     saved = sys.modules.get("faster_whisper")
     saved_extract = tr.extract_audio
     sys.modules["faster_whisper"] = fake
-    tr.extract_audio = lambda video, wav: None
+
+    def fake_extract(video, wav_path):  # two seconds of silence, as a real WAV
+        with wave.open(wav_path, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(b"\x00\x00" * 32000)
+
+    tr.extract_audio = fake_extract
     try:
         out = tr.transcribe("any.mp4", language="auto", model_size="tiny", progress=False)
     finally:
@@ -118,6 +126,21 @@ def test_transcribe_with_stand_in_model():
     assert out["duration"] == 2.0
 
 
+
+def test_read_wav_matches_ffmpeg_output():
+    """Our own WAV reader on audio that FFmpeg wrote, as in a real run."""
+    import subprocess
+
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "a.wav")
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                        "sine=f=440:d=1.5:r=48000", "-ac", "1", "-ar", "16000",
+                        "-c:a", "pcm_s16le", path], check=True)
+        audio = tr.read_wav(path)
+    assert audio.dtype.name == "float32"
+    assert abs(len(audio) - 24000) < 50
+    assert 0.05 < float(abs(audio).max()) <= 1.0
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):
@@ -129,3 +152,4 @@ if __name__ == "__main__":
                 failed += 1
                 print(f"FAIL {name}: {e!r}")
     sys.exit(1 if failed else 0)
+
