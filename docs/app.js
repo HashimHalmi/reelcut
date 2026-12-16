@@ -1,4 +1,4 @@
-import { CHUNK_BYTES, MAX_UPLOAD_BYTES, ReelcutAPI, makeRequestId } from "./reelcut-api.js";
+import { CHUNK_BYTES, MAX_UPLOAD_BYTES, ReelcutAPI, makeRequestId } from "./reelcut-api.js?v=20261216b";
 
 // ---------- repository and storage ----------
 const DEFAULT = { owner: "HashimHalmi", repo: "reelcut" };
