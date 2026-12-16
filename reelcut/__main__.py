@@ -11,7 +11,7 @@ import time
 from . import __version__
 from .captions import shift_words, write_ass, write_srt
 from .media import probe, require_ffmpeg
-from .picker import padded_bounds, pick_clips
+from .picker import Clip, padded_bounds, pick_clips, split_sentences
 from .reframe import plan_crop
 from .render import render_clip
 from .transcribe import load_transcript, save_transcript, transcribe
@@ -91,9 +91,16 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[reelcut] {len(words)} words, language {transcript['language']}")
 
     # 2. Pick clips that hold a whole thought.
-    clips = pick_clips(transcript, count=args.clips, min_len=args.min_len, max_len=args.max_len,
-                       min_score=args.min_score)
-    if not clips and args.min_len > 5:
+    whole = info.duration <= args.max_len + 1 and bool(words)
+    if whole:
+        # Already short: one reel of the whole video, nothing cut away.
+        print(f"[reelcut] the video is {info.duration:.0f}s, no longer than a reel, so it's kept whole")
+        clips = [Clip(0.0, info.duration, 0.0, split_sentences(words),
+                      ["whole video: it's no longer than the longest reel"])]
+    else:
+        clips = pick_clips(transcript, count=args.clips, min_len=args.min_len,
+                           max_len=args.max_len, min_score=args.min_score)
+    if not clips and not whole and args.min_len > 5:
         # Short source video (or very choppy speech): relax the limits rather than fail.
         print(f"[reelcut] nothing of {args.min_len:.0f}s or more fits, trying shorter clips")
         clips = pick_clips(transcript, count=args.clips, min_len=5,
@@ -102,13 +109,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"No stretch of {args.min_len:.0f} to {args.max_len:.0f}s of whole sentences was found. "
               "Try a wider --min/--max range.", file=sys.stderr)
         return 1
-    if len(clips) < args.clips:
+    if len(clips) < args.clips and not whole:
         print(f"[reelcut] only {len(clips)} clips scored above {args.min_score} without overlapping "
               "(use --min-score -5 to allow weaker ones)")
 
     summary = []
     for n, clip in enumerate(clips, 1):
-        start, end = padded_bounds(clip, words, info.duration)
+        start, end = (0.0, round(info.duration, 3)) if whole else padded_bounds(clip, words, info.duration)
         name = f"reel_{n:02d}"
         item = {
             "file": f"{name}.mp4",

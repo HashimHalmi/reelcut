@@ -1,6 +1,6 @@
 name: Upload page test
 
-# Opens the upload page in a real browser, uploads a spoken test video with
+# Opens the site in Google Chrome, uploads a spoken test video with
 # this workflow's own token, and waits for the reels. Cleans up after itself.
 on:
   push:
@@ -53,6 +53,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: page-screenshot
-          path: page-e2e.png
+          name: site-screenshots
+          path: "*.jpg"
           if-no-files-found: ignore

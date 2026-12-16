@@ -145,12 +145,17 @@ export class ReelcutAPI {
 
   /** The reels the workflow published for requestId: files and what each clip is. */
   async getReels(requestId) {
-    const rel = await this.request("GET", `/releases/tags/reels-${requestId}`);
+    return this.getSet(`reels-${requestId}`);
+  }
+
+  /** One published set of reels by its release tag (reels-...). */
+  async getSet(tag) {
+    const rel = await this.request("GET", `/releases/tags/${encodeURIComponent(tag)}`);
     return parseRelease(rel);
   }
 
   /** Recent reel sets, newest first. */
-  async listReelSets(limit = 10) {
+  async listReelSets(limit = 30) {
     const rels = await this.request("GET", "/releases?per_page=50");
     return rels.filter((r) => (r.tag_name || "").startsWith("reels-")).slice(0, limit).map(parseRelease);
   }
@@ -164,7 +169,8 @@ export function parseRelease(rel) {
   }
   const files = (rel.assets || []).map((a) => ({ name: a.name, url: a.browser_download_url, size: a.size }));
   return {
-    tag: rel.tag_name, title: rel.name, created: rel.created_at, pageUrl: rel.html_url,
+    tag: rel.tag_name, created: rel.created_at, pageUrl: rel.html_url,
+    title: (rel.name || rel.tag_name || "").replace(/^Reels:?\s*/, "").replace(/_/g, " ").trim() || "Reels",
     clips, files,
     reels: files.filter((f) => f.name.toLowerCase().endsWith(".mp4")).map((f) => ({
       ...f, info: clips.find((c) => c.file === f.name) || null,

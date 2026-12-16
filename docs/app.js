@@ -1,243 +1,390 @@
 import { MAX_UPLOAD_BYTES, ReelcutAPI, makeRequestId } from "./reelcut-api.js";
 
-// Which repository: taken from the Pages address (owner.github.io/repo/), else the default.
+// ---------- repository and storage ----------
 const DEFAULT = { owner: "HashimHalmi", repo: "reelcut" };
 function detectRepo() {
-  const q = new URLSearchParams(location.search).get("repo");  // ?repo=owner/name (for testing)
+  const q = new URLSearchParams(location.search).get("repo"); // ?repo=owner/name (testing)
   if (q && /^[\w.-]+\/[\w.-]+$/.test(q)) { const [owner, repo] = q.split("/"); return { owner, repo }; }
-  const host = location.hostname;
   const first = location.pathname.split("/").filter(Boolean)[0];
-  if (host.endsWith(".github.io") && first) return { owner: host.split(".")[0], repo: first };
+  if (location.hostname.endsWith(".github.io") && first) return { owner: location.hostname.split(".")[0], repo: first };
   return DEFAULT;
 }
 const REPO = detectRepo();
 const TOKEN_KEY = "reelcut-token";
-const PENDING_KEY = "reelcut-pending";
+const JOBS_KEY = "reelcut-jobs"; // runs started from this browser: { id: {name, started} }
 
 const $ = (id) => document.getElementById(id);
 let api = null;
+const live = {}; // jobs known in this tab: id -> { name, started, steps, runUrl, failed, following }
 
-function setMsg(id, text, kind = "") {
-  const el = $(id);
-  el.textContent = text;
-  el.className = "msg " + kind;
+const jobs = {
+  all() { try { return JSON.parse(localStorage.getItem(JOBS_KEY) || "{}"); } catch { return {}; } },
+  put(id, v) { const a = jobs.all(); a[id] = { ...(a[id] || {}), ...v }; localStorage.setItem(JOBS_KEY, JSON.stringify(a)); },
+  drop(id) { const a = jobs.all(); delete a[id]; localStorage.setItem(JOBS_KEY, JSON.stringify(a)); },
+};
+
+// ---------- helpers ----------
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v;
+    else if (v === true) e.setAttribute(k, "");
+    else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v);
+  }
+  if (attrs.muted) e.muted = true;
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined) e.append(kid);
+  return e;
+}
+const fmtSize = (b) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
+const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+let toastTimer;
+function toast(text, error = false) {
+  const t = $("toast");
+  t.textContent = text;
+  t.className = "toast" + (error ? " error" : "");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add("hidden"), error ? 9000 : 4000);
 }
 
-function savedToken() {
-  return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY) || "";
+// ---------- connection ----------
+function savedToken() { return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY) || ""; }
+
+function showConnected(on) {
+  const c = $("conn");
+  c.textContent = on ? "Connected" : "Connect GitHub";
+  c.classList.toggle("ok", on);
+  c.title = on ? "Click to disconnect" : "";
 }
 
 async function connect(token, remember) {
   const candidate = new ReelcutAPI({ ...REPO, token });
-  setMsg("setup-msg", "Checking the token...");
   await candidate.checkAccess();
   api = candidate;
   localStorage.removeItem(TOKEN_KEY);
   sessionStorage.removeItem(TOKEN_KEY);
   (remember ? localStorage : sessionStorage).setItem(TOKEN_KEY, token);
-  $("token").value = "";
-  $("setup-body").classList.add("hidden");
-  $("setup-done").classList.remove("hidden");
-  $("conn-state").textContent = "connected";
-  $("conn-state").className = "pill ok";
-  setMsg("setup-msg", "");
-  loadHistory();
-  resumePending();
+  showConnected(true);
 }
 
-function forget() {
+function openSetup(message = "") {
+  $("setup").classList.remove("hidden");
+  $("setup-msg").textContent = message;
+  $("setup-msg").className = "msg" + (message ? " error" : "");
+  setTimeout(() => $("token").focus(), 50);
+}
+function closeSetup() { $("setup").classList.add("hidden"); }
+
+$("repo-name").textContent = REPO.repo;
+$("conn").addEventListener("click", () => {
+  if (!api) { openSetup(); return; }
+  if (!window.confirm("Disconnect and forget the token on this browser?")) return;
   localStorage.removeItem(TOKEN_KEY);
   sessionStorage.removeItem(TOKEN_KEY);
   api = null;
-  $("setup-body").classList.remove("hidden");
-  $("setup-done").classList.add("hidden");
-  $("conn-state").textContent = "";
-  $("conn-state").className = "pill";
-  $("history-list").textContent = "Connect to see reels you made earlier.";
+  showConnected(false);
+  route();
+});
+$("setup-close").addEventListener("click", closeSetup);
+$("setup").addEventListener("click", (e) => { if (e.target === $("setup")) closeSetup(); });
+$("save-token").addEventListener("click", async () => {
+  const token = $("token").value.trim();
+  if (!token) { openSetup("Paste the token first."); return; }
+  $("save-token").disabled = true;
+  $("setup-msg").textContent = "Checking…";
+  $("setup-msg").className = "msg";
+  try {
+    await connect(token, $("remember").checked);
+    $("token").value = "";
+    closeSetup();
+    toast("Connected to GitHub.");
+    route();
+    resumeJobs();
+  } catch (e) {
+    openSetup(e.message);
+  } finally {
+    $("save-token").disabled = false;
+  }
+});
+
+// ---------- create ----------
+let chosen = null;
+function setFile(file) {
+  chosen = file || null;
+  const drop = $("drop");
+  drop.classList.toggle("has", !!chosen);
+  if (!chosen) {
+    $("drop-title").textContent = "Drop a video here";
+    $("drop-sub").textContent = "or click to choose · up to 90 MB";
+    return;
+  }
+  $("drop-title").textContent = chosen.name;
+  $("drop-sub").textContent = chosen.size > MAX_UPLOAD_BYTES
+    ? `${fmtSize(chosen.size)}: too big to upload here. Use a link below.`
+    : `${fmtSize(chosen.size)} · ready`;
 }
+$("file").addEventListener("change", () => setFile($("file").files[0]));
+const dropZone = $("drop");
+["dragenter", "dragover"].forEach((ev) => dropZone.addEventListener(ev, (e) => { e.preventDefault(); dropZone.classList.add("over"); }));
+["dragleave", "drop"].forEach((ev) => dropZone.addEventListener(ev, (e) => { e.preventDefault(); dropZone.classList.remove("over"); }));
+dropZone.addEventListener("drop", (e) => { const f = e.dataTransfer.files[0]; if (f) setFile(f); });
 
 function readAsBase64(file) {
   return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(",", 2)[1] || "");
-    reader.onerror = () => reject(new Error("Couldn't read the file."));
-    reader.readAsDataURL(file);
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",", 2)[1] || "");
+    r.onerror = () => reject(new Error("Couldn't read the file."));
+    r.readAsDataURL(file);
   });
 }
 
-function step(name, state, detail) {
-  const li = document.querySelector(`#progress li[data-step="${name}"]`);
-  li.classList.remove("active", "done", "failed");
-  if (state) li.classList.add(state);
-  if (name === "run" && detail !== undefined) {
-    const d = $("run-detail");
-    d.textContent = "";
-    if (detail instanceof Node) d.append(detail); else d.textContent = detail;
-  }
-}
-
-function link(href, text) {
-  const a = document.createElement("a");
-  a.href = href;
-  a.textContent = text;
-  a.target = "_blank";
-  a.rel = "noopener";
-  return a;
-}
-
-function fmtSize(bytes) {
-  return bytes > 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round(bytes / 1e3)} KB`;
-}
-
-function renderReels(container, set) {
-  container.textContent = "";
-  if (!set.reels.length) {
-    container.textContent = "No reels in this set.";
-    return;
-  }
-  for (const r of set.reels) {
-    const div = document.createElement("div");
-    div.className = "reel";
-    const title = document.createElement("div");
-    title.className = "title";
-    title.textContent = r.info ? `“${r.info.title}”` : r.name;
-    const meta = document.createElement("div");
-    meta.className = "small";
-    const parts = [];
-    if (r.info) parts.push(`${Math.round(r.info.duration)}s, from ${Math.floor(r.info.start / 60)}:${String(Math.floor(r.info.start % 60)).padStart(2, "0")}`);
-    parts.push(fmtSize(r.size));
-    meta.textContent = parts.join(" · ") + " · ";
-    meta.append(link(r.url, "Download " + r.name));
-    const srt = set.files.find((f) => f.name === r.name.replace(/\.mp4$/i, ".srt"));
-    if (srt) { meta.append(" · "); meta.append(link(srt.url, "captions (.srt)")); }
-    div.append(title, meta);
-    container.append(div);
-  }
-}
-
-async function loadHistory() {
-  const list = $("history-list");
-  list.textContent = "Loading...";
-  try {
-    const sets = await api.listReelSets(10);
-    list.textContent = sets.length ? "" : "No reels yet.";
-    for (const set of sets) {
-      const box = document.createElement("div");
-      box.className = "set";
-      const h = document.createElement("h3");
-      h.textContent = new Date(set.created).toLocaleString() + " ";
-      h.append(link(set.pageUrl, "(on GitHub)"));
-      const reels = document.createElement("div");
-      renderReels(reels, set);
-      box.append(h, reels);
-      list.append(box);
+$("go").addEventListener("click", () => {
+  if (!api) { openSetup(); return; }
+  const link = $("link").value.trim();
+  const useFile = chosen && chosen.size <= MAX_UPLOAD_BYTES ? chosen : null;
+  if (!useFile && !link) {
+    if (chosen) {
+      document.querySelector(".biglink").open = true;
+      toast(`This video is ${fmtSize(chosen.size)}. Over 90 MB, upload it to a release and paste the link.`, true);
+    } else {
+      toast("Choose a video first, or paste a link to one.", true);
     }
-  } catch (e) {
-    list.textContent = e.message;
-  }
-}
-
-async function follow(requestId) {
-  $("progress").classList.remove("hidden");
-  step("run", "active", "waiting for GitHub to start it...");
-  const started = Date.now();
-  const run = await api.waitForRun(requestId, {
-    onUpdate: (r) => {
-      if (!r) return;
-      step("start", "done");
-      const mins = Math.floor((Date.now() - started) / 60000);
-      const status = r.status === "queued" ? "waiting for a free computer" : "working";
-      const span = document.createElement("span");
-      span.append(`${status}, ${mins} min so far · `, link(r.html_url, "watch the log"));
-      step("run", "active", span);
-    },
-  });
-  localStorage.removeItem(PENDING_KEY);
-  if (run.conclusion !== "success") {
-    step("run", "failed", link(run.html_url, "open the log"));
-    throw new Error(`The run ended with "${run.conclusion}". The log on GitHub says why.`);
-  }
-  step("run", "done", link(run.html_url, "log"));
-  const set = await api.getReels(requestId);
-  step("done", "done");
-  renderReels($("result"), set);
-  setMsg("make-msg", `${set.reels.length} reel${set.reels.length === 1 ? "" : "s"} ready.`, "ok");
-  loadHistory();
-}
-
-async function makeReels() {
-  if (!api) { setMsg("make-msg", "Connect to GitHub first (step 1).", "error"); return; }
-  const file = $("file").files[0];
-  const linkUrl = $("link").value.trim();
-  if (!file && !linkUrl) { setMsg("make-msg", "Pick a video file, or paste a link to one.", "error"); return; }
-  if (file && file.size > MAX_UPLOAD_BYTES) {
-    $("big").open = true;
-    setMsg("make-msg", `This file is ${fmtSize(file.size)}. Files over 90 MB need the release route below.`, "error");
     return;
   }
-  if (!file && !/^https:\/\//i.test(linkUrl)) { setMsg("make-msg", "The link must start with https://", "error"); return; }
-  const min = Number($("min").value), max = Number($("max").value);
-  if (!(min < max)) { setMsg("make-msg", "Shortest must be less than longest.", "error"); return; }
+  if (!useFile && !/^https:\/\//i.test(link)) { toast("The link must start with https://", true); return; }
+  const [minSeconds, maxSeconds] = $("length").value.split("-").map(Number);
+  const id = makeRequestId();
+  const name = useFile ? useFile.name : decodeURIComponent(link.split("?")[0].split("/").pop() || "video");
+  const opts = {
+    clips: $("clips").value, minSeconds, maxSeconds, language: $("language").value,
+    model: $("model").value, captionStyle: $("captions").value,
+  };
+  live[id] = { name, started: Date.now(), steps: {} };
+  location.hash = `#/job/${id}`;
+  runJob(id, useFile, link, opts);
+});
 
-  $("go").disabled = true;
-  $("result").textContent = "";
-  setMsg("make-msg", "");
-  $("progress").classList.remove("hidden");
-  for (const s of ["upload", "start", "run", "done"]) step(s, "", s === "run" ? "" : undefined);
-  const requestId = makeRequestId();
+async function runJob(id, file, link, opts) {
   const guard = (e) => { e.preventDefault(); e.returnValue = ""; };
-  window.addEventListener("beforeunload", guard);
   try {
-    let video = linkUrl, branch = "";
+    let video = link, branch = "";
     if (file) {
-      step("upload", "active");
-      setMsg("make-msg", `Uploading ${file.name} (${fmtSize(file.size)}). Keep this page open.`);
+      window.addEventListener("beforeunload", guard);
+      setStep(id, "upload", "active", `Sending ${fmtSize(file.size)} to GitHub · keep this page open`);
       const b64 = await readAsBase64(file);
-      const up = await api.uploadVideo(b64, file.name, requestId, (s) => setMsg("make-msg", s + "..."));
+      const up = await api.uploadVideo(b64, file.name, id, (s) => setStep(id, "upload", "active", s));
       video = up.url;
       branch = up.branch;
+      window.removeEventListener("beforeunload", guard);
     }
-    step("upload", "done");
-    window.removeEventListener("beforeunload", guard);
-    step("start", "active");
-    await api.startRun({
-      video, requestId, cleanupBranch: branch,
-      clips: $("clips").value, minSeconds: min, maxSeconds: max,
-      language: $("language").value, model: $("model").value, captionStyle: $("captions").value,
-    });
-    localStorage.setItem(PENDING_KEY, requestId);
-    setMsg("make-msg", "Started. You can close this page; your reels will appear under Your reels.");
-    await follow(requestId);
+    setStep(id, "upload", "done", file ? "Uploaded" : "Using your link");
+    setStep(id, "start", "active", "Starting the run on GitHub");
+    await api.startRun({ ...opts, video, requestId: id, cleanupBranch: branch });
+    jobs.put(id, { name: live[id].name, started: live[id].started });
+    await follow(id);
   } catch (e) {
-    setMsg("make-msg", e.message, "error");
+    fail(id, e.message);
   } finally {
     window.removeEventListener("beforeunload", guard);
-    $("go").disabled = false;
   }
 }
 
-async function resumePending() {
-  const pending = localStorage.getItem(PENDING_KEY);
-  if (!pending) return;
-  setMsg("make-msg", "Checking on the reels you started earlier...");
-  step("upload", "done");
-  try { await follow(pending); } catch (e) { setMsg("make-msg", e.message, "error"); }
+function setStep(id, step, state, text) {
+  const j = live[id] || (live[id] = { steps: {} });
+  j.steps[step] = { state, text };
+  if (currentJob() === id) paintJob(id);
+}
+function fail(id, message) {
+  const j = live[id] || (live[id] = { steps: {} });
+  j.failed = message;
+  for (const s of Object.values(j.steps)) if (s.state === "active") s.state = "failed";
+  if (currentJob() === id) paintJob(id); else toast(message, true);
 }
 
-$("repo-name").textContent = REPO.repo;
-$("repo-label").textContent = `${REPO.owner}/${REPO.repo}`;
-$("save-token").addEventListener("click", async () => {
-  const token = $("token").value.trim();
-  if (!token) { setMsg("setup-msg", "Paste the token first.", "error"); return; }
-  try { await connect(token, $("remember").checked); } catch (e) { setMsg("setup-msg", e.message, "error"); }
-});
-$("forget").addEventListener("click", forget);
-$("go").addEventListener("click", makeReels);
-
-const existing = savedToken();
-if (existing) {
-  connect(existing, !!localStorage.getItem(TOKEN_KEY)).catch((e) => {
-    forget();
-    setMsg("setup-msg", e.message, "error");
-  });
+async function follow(id) {
+  const j = live[id] || (live[id] = { ...jobs.all()[id], steps: {} });
+  if (j.following || j.failed) return;
+  j.following = true;
+  if (!j.steps.upload) j.steps.upload = { state: "done", text: "Uploaded" };
+  try {
+    const run = await api.waitForRun(id, {
+      intervalMs: 8000,
+      onUpdate: (r) => {
+        if (!r) { setStep(id, "start", "active", "Waiting for GitHub to pick it up"); return; }
+        j.runUrl = r.html_url;
+        if (["queued", "waiting", "pending", "requested"].includes(r.status)) {
+          setStep(id, "start", "active", "Waiting for a free GitHub computer");
+        } else {
+          setStep(id, "start", "done", "Started");
+          setStep(id, "run", "active", "Transcribing, picking moments, cutting and captioning");
+        }
+      },
+    });
+    jobs.drop(id);
+    if (run.conclusion !== "success") {
+      fail(id, `The run ended with "${run.conclusion}". The log says why.`);
+      return;
+    }
+    setStep(id, "start", "done", "Started");
+    setStep(id, "run", "done", "Done");
+    setStep(id, "done", "done", "Opening your reels");
+    if (currentJob() === id) location.hash = `#/set/reels-${id}`;
+    else toast(`Reels for ${j.name || "your video"} are ready in My reels.`);
+  } catch (e) {
+    fail(id, e.message);
+  } finally {
+    j.following = false;
+  }
 }
+
+function resumeJobs() {
+  if (!api) return;
+  for (const [id, saved] of Object.entries(jobs.all())) {
+    if (!live[id]) live[id] = { ...saved, steps: {} };
+    follow(id);
+  }
+}
+
+// ---------- job view ----------
+let timer = null;
+function currentJob() { const m = /^#\/job\/([A-Za-z0-9-]+)/.exec(location.hash); return m && m[1]; }
+function paintJob(id) {
+  const j = live[id] || { steps: {} };
+  const done = j.steps.done?.state === "done";
+  $("job-file").textContent = j.name || "";
+  $("job-title").textContent = j.failed ? "Something went wrong" : done ? "Your reels are ready" : "Making your reels";
+  $("job-spinner").className = "spinner" + (j.failed ? " failed" : done ? " done" : "");
+  for (const li of $("steps").children) {
+    const s = j.steps[li.dataset.step];
+    li.className = s ? s.state : "";
+    if (s?.text) li.querySelector("span").textContent = s.text;
+  }
+  const log = $("job-log");
+  log.textContent = "";
+  if (j.failed) log.append(el("span", { class: "msg error" }, j.failed + " "));
+  if (j.runUrl) log.append(el("a", { href: j.runUrl, target: "_blank", rel: "noopener" }, "Open the run log on GitHub"));
+  $("job-note").classList.toggle("hidden", !!j.failed || j.steps.upload?.state !== "done");
+}
+function showJob(id) {
+  if (!live[id]) {
+    const saved = jobs.all()[id];
+    if (!saved) { location.hash = `#/set/reels-${id}`; return; } // finished earlier
+    live[id] = { ...saved, steps: {} };
+    if (api) follow(id);
+  }
+  paintJob(id);
+  timer = setInterval(() => {
+    const j = live[id];
+    if (!j || j.failed || j.steps.done?.state === "done") return;
+    $("job-timer").textContent = fmtTime((Date.now() - (j.started || Date.now())) / 1000);
+  }, 1000);
+}
+
+// ---------- reels ----------
+function reelCard(r, set) {
+  const info = r.info || {};
+  const srt = set.files.find((f) => f.name === r.name.replace(/\.mp4$/i, ".srt"));
+  const why = (info.why || []).filter((w) => !w.startsWith("-"));
+  return el("article", { class: "reel" },
+    el("video", { src: r.url, controls: true, preload: "metadata", playsinline: true }),
+    el("div", { class: "body" },
+      el("div", { class: "quote" }, info.title ? `“${info.title}”` : r.name),
+      el("div", { class: "meta" },
+        [info.duration ? `${Math.round(info.duration)} s` : null,
+         info.start !== undefined ? `from ${fmtTime(info.start)}` : null, fmtSize(r.size)].filter(Boolean).join(" · ")),
+      why.length ? el("details", {}, el("summary", {}, "Why this moment"),
+        el("ul", {}, why.map((w) => el("li", {}, w.replace(/^\+[\d.]+\s*/, ""))))) : null,
+      el("div", { class: "actions" },
+        el("a", { class: "ghost dl", href: r.url, download: r.name }, "Download"),
+        srt ? el("a", { class: "ghost", href: srt.url, download: srt.name, title: "Captions as a subtitle file" }, "Captions") : null),
+    ));
+}
+
+async function showSet(tag) {
+  const grid = $("set-grid");
+  grid.textContent = "";
+  $("set-title").textContent = "Loading…";
+  $("set-sub").textContent = "";
+  if (!api) { $("set-title").textContent = "Connect to see these reels"; openSetup(); return; }
+  try {
+    const set = await api.getSet(tag);
+    if (location.hash !== `#/set/${tag}`) return;
+    $("set-title").textContent = set.title;
+    $("set-sub").textContent = `${set.reels.length} reel${set.reels.length === 1 ? "" : "s"} · ${new Date(set.created).toLocaleString()}`;
+    if (!set.reels.length) grid.append(el("div", { class: "empty" }, "No reels in this set."));
+    for (const r of set.reels) grid.append(reelCard(r, set));
+  } catch (e) {
+    $("set-title").textContent = e.status === 404 ? "Not found" : "Couldn't load these reels";
+    grid.append(el("div", { class: "empty" },
+      e.status === 404 ? "These reels aren't there. They may still be in progress, or they were deleted." : e.message));
+  }
+}
+
+async function showLibrary() {
+  const grid = $("lib-grid");
+  grid.textContent = "";
+  if (!api) { grid.append(el("div", { class: "empty" }, "Connect your GitHub to see your reels.")); openSetup(); return; }
+  for (const [id, j] of Object.entries(jobs.all())) {
+    grid.append(el("a", { class: "setcard", href: `#/job/${id}` },
+      el("div", { class: "ph" }, el("div", { class: "spinner" })),
+      el("div", { class: "body" }, el("div", { class: "t" }, j.name || "Your video"), el("div", { class: "small" }, "In progress"))));
+  }
+  const loading = el("div", { class: "small" }, "Loading…");
+  grid.append(loading);
+  try {
+    const sets = await api.listReelSets(30);
+    loading.remove();
+    if (!sets.length && !Object.keys(jobs.all()).length) {
+      grid.append(el("div", { class: "empty" }, "No reels yet. ", el("a", { href: "#/" }, "Make your first ones.")));
+    }
+    for (const set of sets) {
+      const first = set.reels[0];
+      grid.append(el("a", { class: "setcard", href: `#/set/${set.tag}` },
+        first ? el("video", { src: first.url + "#t=1", preload: "metadata", muted: true, playsinline: true })
+              : el("div", { class: "ph" }, "No reels"),
+        el("div", { class: "body" },
+          el("div", { class: "t" }, set.title),
+          el("div", { class: "small" },
+            `${set.reels.length} reel${set.reels.length === 1 ? "" : "s"} · ${new Date(set.created).toLocaleDateString()}`))));
+    }
+  } catch (e) {
+    loading.remove();
+    grid.append(el("div", { class: "empty" }, e.message));
+  }
+}
+
+// ---------- router ----------
+function route() {
+  const h = location.hash || "#/";
+  for (const v of document.querySelectorAll(".view")) v.classList.add("hidden");
+  for (const a of document.querySelectorAll("[data-nav]")) a.classList.remove("on");
+  clearInterval(timer);
+  let m;
+  if ((m = /^#\/job\/([A-Za-z0-9-]+)/.exec(h))) {
+    $("view-job").classList.remove("hidden");
+    showJob(m[1]);
+  } else if ((m = /^#\/set\/(reels-[A-Za-z0-9-]+)/.exec(h))) {
+    $("view-set").classList.remove("hidden");
+    document.querySelector('[data-nav="library"]').classList.add("on");
+    showSet(m[1]);
+  } else if (h.startsWith("#/library")) {
+    $("view-library").classList.remove("hidden");
+    document.querySelector('[data-nav="library"]').classList.add("on");
+    showLibrary();
+  } else {
+    $("view-home").classList.remove("hidden");
+    document.querySelector('[data-nav="home"]').classList.add("on");
+  }
+  window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", route);
+
+// ---------- start ----------
+(async () => {
+  const token = savedToken();
+  if (token) {
+    try { await connect(token, !!localStorage.getItem(TOKEN_KEY)); }
+    catch (e) { toast(e.message, true); }
+  }
+  route();
+  resumeJobs();
+})();
