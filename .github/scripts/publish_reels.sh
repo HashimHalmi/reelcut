@@ -20,6 +20,17 @@ print(f"\n<!-- reelcut-clips:{data} -->")
 PY
 shopt -s nullglob
 files=(reels/*/*.mp4 reels/*/*.srt reels/*/clips.json)
+# Keep the source video and its transcript too, so reels can be redone later
+# without uploading or transcribing again.
+mkdir -p keep
+while IFS= read -r video; do
+  [ -f "$video" ] || continue
+  ext="${video##*.}"
+  cp "$video" "keep/source.${ext,,}"
+  break
+done < work/videos.txt
+for t in reels/*/transcript.json; do cp "$t" keep/transcript.json; break; done
+files+=(keep/*)
 if [ ${#files[@]} -eq 0 ]; then echo "::error::No reels to publish"; exit 1; fi
 gh release create "$tag" "${files[@]}" --prerelease --target "$GITHUB_SHA" \
   --title "${title:0:120}" --notes-file notes.md

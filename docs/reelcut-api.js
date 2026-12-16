@@ -236,7 +236,8 @@ export function parseRelease(rel) {
   return {
     tag: rel.tag_name, created: rel.created_at, pageUrl: rel.html_url, title,
     clips, files,
-    reels: files.filter((f) => f.name.toLowerCase().endsWith(".mp4")).map((f) => ({
+    source: files.find((f) => /^source\./i.test(f.name)) || null,
+    reels: files.filter((f) => /^reel_\d+\.mp4$/i.test(f.name)).map((f) => ({
       ...f, info: clips.find((c) => c.file === f.name) || null,
     })),
   };
