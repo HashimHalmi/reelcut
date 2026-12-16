@@ -9,6 +9,17 @@ long video  ->  transcript with word timings  ->  pick clips that keep a whole t
             ->  cut  ->  follow the face into 9:16  ->  burn in captions  ->  even out loudness
 ```
 
+## Upload page (easiest)
+
+**https://hashimhalmi.github.io/reelcut/**: pick a video, choose options, press **Make reels**, and the reels appear on the page when they're ready, usually a few minutes later. You can close the page while it works; your reels are listed when you come back.
+
+One-time setup:
+
+1. **Turn on the page:** in this repository, open **Settings > Pages**. Under **Build and deployment**, set **Source** to **Deploy from a branch**, pick branch **main** and folder **/docs**, and press **Save**. The page is live a minute or two later.
+2. **Make a token:** open [GitHub's page for a new fine-grained token](https://github.com/settings/personal-access-tokens/new). Name it `reelcut page`, choose an expiry, set **Repository access** to **Only select repositories > reelcut**, and under **Permissions** add **Actions** and **Contents**, both **Read and write**. Press **Generate token** and paste it into the page.
+
+The token stays in your browser and only goes to GitHub. Never paste it anywhere else. The page takes files up to 90 MB; for bigger ones it explains how to upload to a release and paste the link.
+
 ## Run it on GitHub (nothing to install)
 
 GitHub runs reelcut for free on its own computers. This repository is **public**, so any video you put in it can be seen by anyone.
@@ -18,7 +29,7 @@ GitHub runs reelcut for free on its own computers. This repository is **public**
 1. Open the `input` folder, then **Add file > Upload files**.
 2. Drag in your video and press **Commit changes**. GitHub starts making reels by itself.
 3. Open the **Actions** tab and click the newest **Make reels** run. A yellow dot means it's working; a green tick means it's done.
-4. On the finished run, scroll to **Artifacts** and click **reels** to download a zip with the reels, captions and `clips.json`.
+4. When it's done, the reels are under **Releases** on the repository's main page, named after your video. They're also in the run's **Artifacts** as a zip.
 
 **Bigger videos (up to 2 GB)**
 

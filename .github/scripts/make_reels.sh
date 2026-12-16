@@ -9,7 +9,7 @@ extra=()
 failed=0
 while IFS= read -r video; do
   [ -n "$video" ] || continue
-  name=$(basename "${video%.*}" | tr -c 'A-Za-z0-9_\n-' '_')
+  name=$(basename "${video%.*}" | tr -c 'A-Za-z0-9_\n-' '_' | tr -s '_' | sed 's/^_//; s/_$//')
   echo "::group::$video"
   python -m reelcut "$video" -o "reels/$name" -n "${CLIPS:-3}" \
     --min "${MIN_SECONDS:-20}" --max "${MAX_SECONDS:-60}" \
