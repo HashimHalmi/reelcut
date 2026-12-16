@@ -1,0 +1,11 @@
+# GitHub Pages: the site lives in docs/. The top-level index.html forwards there,
+# so Pages works whether its folder is set to / (root) or /docs.
+# Keep code, tests and uploaded videos out of the published site.
+exclude:
+  - input/
+  - reelcut/
+  - tests/
+  - requirements.txt
+  - requirements-dev.txt
+  - DECISIONS.md
+  - README.md
