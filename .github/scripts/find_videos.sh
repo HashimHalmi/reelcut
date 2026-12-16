@@ -25,9 +25,15 @@ if [ "$EVENT" = "workflow_dispatch" ]; then
       ;;
   esac
 else
-  # Videos added or changed in input/ by this push.
-  jq -r '.commits[] | (.added + .modified)[]' "$GITHUB_EVENT_PATH" | sort -u \
-    | grep -E '^input/' | grep -iE "$VIDEO_RE" \
+  # Videos added or changed in input/ by this push. Compare the commit before the
+  # push with the new one (the event's own file lists are empty for website uploads).
+  before="${PUSH_BEFORE:-}"
+  if [ -n "$before" ] && ! [[ "$before" =~ ^0+$ ]] && git fetch -q --no-tags --depth=1 origin "$before"; then
+    git diff --name-only --diff-filter=AM -z "$before" HEAD -- input/ | tr '\0' '\n' > work/changed.txt
+  else
+    git ls-files -z -- input/ | tr '\0' '\n' > work/changed.txt   # first push: take everything
+  fi
+  grep -iE "$VIDEO_RE" work/changed.txt \
     | while IFS= read -r f; do [ -f "$f" ] && echo "$f"; done >> work/videos.txt || true
 fi
 

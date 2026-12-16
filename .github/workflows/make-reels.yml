@@ -47,6 +47,7 @@ jobs:
     timeout-minutes: 350
     env:
       VIDEO_INPUT: ${{ inputs.video }}
+      PUSH_BEFORE: ${{ github.event.before }}
       CLIPS: ${{ inputs.clips || '3' }}
       MIN_SECONDS: ${{ inputs.min_seconds || '20' }}
       MAX_SECONDS: ${{ inputs.max_seconds || '60' }}

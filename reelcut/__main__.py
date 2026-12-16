@@ -93,6 +93,11 @@ def main(argv: list[str] | None = None) -> int:
     # 2. Pick clips that hold a whole thought.
     clips = pick_clips(transcript, count=args.clips, min_len=args.min_len, max_len=args.max_len,
                        min_score=args.min_score)
+    if not clips and args.min_len > 5:
+        # Short source video (or very choppy speech): relax the limits rather than fail.
+        print(f"[reelcut] nothing of {args.min_len:.0f}s or more fits, trying shorter clips")
+        clips = pick_clips(transcript, count=args.clips, min_len=5,
+                           max_len=args.max_len, min_score=-100)
     if not clips:
         print(f"No stretch of {args.min_len:.0f} to {args.max_len:.0f}s of whole sentences was found. "
               "Try a wider --min/--max range.", file=sys.stderr)
